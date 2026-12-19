@@ -14,9 +14,11 @@ import {
 } from "../../../lib/cloud-programs";
 
 import { CategoryIcon, Icon } from "../../ui-icon";
+import { useI18n } from "../../locale-provider";
 import { EligibilityCheck } from "./eligibility-check";
 
 export default function ProgramDetailPage() {
+  const { t } = useI18n();
   const [program, setProgram] = useState<LiveProgram | null>();
   const [error, setError] = useState("");
   const [returnHref, setReturnHref] = useState("/#browse");
@@ -74,10 +76,10 @@ export default function ProgramDetailPage() {
     return (
       <main id="main" className="shell detail">
         <Link className="back-link" href={returnHref}>
-          <Icon name="back" /> All programs
+          <Icon name="back" /> {t("detail.back")}
         </Link>
 
-        <p role="status">Loading program details…</p>
+        <p role="status">{t("detail.loading")}</p>
       </main>
     );
   }
@@ -86,11 +88,11 @@ export default function ProgramDetailPage() {
     return (
       <main id="main" className="shell detail">
         <Link className="back-link" href={returnHref}>
-          <Icon name="back" /> All programs
+          <Icon name="back" /> {t("detail.back")}
         </Link>
 
         <section className="panel">
-          <h1>Program not found</h1>
+          <h1>{t("detail.not_found")}</h1>
           <p>
             {error ||
               "This listing may have been withdrawn or the link is incomplete."}
@@ -105,7 +107,7 @@ export default function ProgramDetailPage() {
   return (
     <main id="main" className="shell detail">
       <Link className="back-link" href={returnHref}>
-        <Icon name="back" /> All programs
+        <Icon name="back" /> {t("detail.back")}
       </Link>
 
       <section className="detail-intro">
@@ -140,7 +142,7 @@ export default function ProgramDetailPage() {
             href={saveProgramHref(`published-${program.id}`)}
             prefetch={false}
           >
-            Save for later
+            {t("catalog.save_for_later")}
           </Link>
         )}
       </section>
@@ -164,7 +166,7 @@ export default function ProgramDetailPage() {
             <Icon name="book" />
           </span>
 
-          <h2 id="guidance-heading">Official guidance</h2>
+          <h2 id="guidance-heading">{t("detail.official_guidance")}</h2>
 
           {check && <p>{check.scope}</p>}
 
