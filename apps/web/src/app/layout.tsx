@@ -2,9 +2,6 @@ import type { Metadata } from "next";
 import { workspaceKey } from "../lib/cloud-programs";
 import {
   DEFAULT_LOCALE,
-  LOCALE_METADATA,
-  LOCALE_STORAGE_KEY,
-  SUPPORTED_LOCALES,
   getLocaleDirection,
 } from "../lib/i18n";
 import { LocaleProvider } from "./locale-provider";
@@ -18,10 +15,8 @@ export const metadata: Metadata = {
     "Find public benefits by country and need, check eligibility privately, and follow official guidance.",
 };
 
-const localeDirs = Object.fromEntries(
-  SUPPORTED_LOCALES.map((code) => [code, LOCALE_METADATA[code].dir]),
-);
-const localeBootstrapScript = `(() => { try { var k = ${JSON.stringify(LOCALE_STORAGE_KEY)}; var d = ${JSON.stringify(localeDirs)}; var v = (localStorage.getItem(k) || "").trim().toLowerCase(); if (Object.prototype.hasOwnProperty.call(d, v)) { document.documentElement.lang = v; document.documentElement.dir = d[v]; } } catch (_) {} })();`;
+const localeBootstrapScript =
+  '(() => { try { var k = "kenri:locale"; var d = {"en":"ltr","hi":"ltr","bn":"ltr","ta":"ltr","es":"ltr"}; var v = (localStorage.getItem(k) || "").trim().toLowerCase(); if (Object.prototype.hasOwnProperty.call(d, v)) { document.documentElement.lang = v; document.documentElement.dir = d[v]; } } catch (_) {} })();';
 
 export default function RootLayout({
   children,
