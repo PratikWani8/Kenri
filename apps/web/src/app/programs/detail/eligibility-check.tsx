@@ -13,14 +13,19 @@ import {
   type SensitivityRulepack,
 } from "../../../lib/what-if-sensitivity";
 import { Icon } from "../../ui-icon";
+import { useI18n } from "../../locale-provider";
 
-const outcomes: Record<WasmDecision["outcome"], string> = {
-  eligible: "Your answers meet the conditions checked here",
-  ineligible: "Your answers fall outside the conditions checked here",
-  needs_info: "More information would help",
-  not_in_force: "This rule version does not cover today's date",
+const outcomeKeys: Record<WasmDecision["outcome"], string> = {
+  eligible: "checker.outcome_eligible",
+  ineligible: "checker.outcome_ineligible",
+  needs_info: "checker.outcome_needs_info",
+  not_in_force: "checker.outcome_not_in_force",
 };
-const resultLabels = ["Condition not met", "Condition met", "Unknown"];
+const resultLabelKeys = [
+  "checker.condition_not_met",
+  "checker.condition_met",
+  "checker.condition_unknown",
+];
 
 type Input = EligibilityInput;
 type PublishedCheck = {
@@ -39,6 +44,7 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
   check: Check;
   inlineRulepack?: Record<string, unknown>;
 }) {
+  const { t } = useI18n();
   const [published, setPublished] = useState<PublishedCheck>();
   const [loadError, setLoadError] = useState(false);
   const [decision, setDecision] = useState<WasmDecision>();
@@ -158,7 +164,7 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
         [item.inputId]: item.suggestedValue,
       };
       const result = evaluateWithWasm(published.rulepack, nextAnswers, today);
-      if (!result || !Object.hasOwn(outcomes, result.outcome)) {
+      if (!result || !Object.hasOwn(outcomeKeys, result.outcome)) {
         setWhatIfError(true);
         return;
       }
@@ -183,7 +189,7 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
     setHypotheticalActive(false);
     setWhatIfError(false);
     const result = evaluateWithWasm(published.rulepack, originalAnswers, today);
-    if (result && Object.hasOwn(outcomes, result.outcome)) {
+    if (result && Object.hasOwn(outcomeKeys, result.outcome)) {
       setDecision(result);
       runWhatIfEvaluation(originalAnswers, result, today);
     }
@@ -214,7 +220,7 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
         check.questions,
       );
       const result = evaluateWithWasm(published.rulepack, answers, today);
-      if (!result || !Object.hasOwn(outcomes, result.outcome)) throw new Error("Invalid outcome");
+      if (!result || !Object.hasOwn(outcomeKeys, result.outcome)) throw new Error("Invalid outcome");
       setOriginalAnswers(answers);
       setHypotheticalActive(false);
       setDecision(result);
@@ -229,10 +235,10 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
       <form ref={formRef} className="panel checker" onSubmit={submit} onChange={updateAnswers} onReset={() => { clearResult(); setAnswered(0); }}>
         <header className="checker-header">
           <div>
-            <h2>Check your circumstances</h2>
-            <p className="muted"><Icon name="shield" /> Answers stay on this device.</p>
+            <h2>{t("checker.heading")}</h2>
+            <p className="muted"><Icon name="shield" /> {t("checker.privacy_note")}</p>
           </div>
-          {published?.rulepack.status === "draft" && <span className="tag">Draft check</span>}
+          {published?.rulepack.status === "draft" && <span className="tag">{t("checker.draft_badge")}</span>}
         </header>
         {published && !expired && (
           <div className="completion">
@@ -265,23 +271,23 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
                 <legend>{question.label}</legend>
                 {question.hint && <small id={hintId}>{question.hint}</small>}
                 <div className="answer-options">
-                  {[["yes", "Yes"], ["no", "No"], ["", "Not sure"]].map(([value, label]) => (
-                    <label key={label}><input type="radio" name={id} value={value} /><span>{label}</span></label>
+                  {[["yes", t("checker.yes")], ["no", t("checker.no")], ["", t("checker.not_sure")]].map(([value, label]) => (
+                    <label key={value || "unknown"}><input type="radio" name={id} value={value} /><span>{label}</span></label>
                   ))}
                 </div>
               </fieldset>
             );
           })}
-          <p className="form-hint">You can leave any answer blank.</p>
+          <p className="form-hint">{t("checker.optional_hint")}</p>
           <div className="actions">
-            <button className="primary" type="submit">Check eligibility <Icon name="arrow" /></button>
-            <button className="secondary" type="reset">Clear answers</button>
+            <button className="primary" type="submit">{t("checker.submit")} <Icon name="arrow" /></button>
+            <button className="secondary" type="reset">{t("checker.clear")}</button>
           </div>
         </fieldset>
-        {loadError && <div className="checker-message" role="alert"><p>The checker could not load. You can retry or continue to the official guidance.</p><button type="button" className="secondary" onClick={() => { setLoadError(false); setAttempt((value) => value + 1); }}>Retry loading</button></div>}
-        {expired && <p className="checker-message" role="status">This check is due for review. Use the official guidance for current conditions.</p>}
-        {!published && !loadError && <p className="checker-message" role="status">Loading the eligibility checker…</p>}
-        {evaluationError && <p className="checker-message" role="alert">The checker could not return a result. Try again or use the official guidance.</p>}
+        {loadError && <div className="checker-message" role="alert"><p>{t("checker.load_error")}</p><button type="button" className="secondary" onClick={() => { setLoadError(false); setAttempt((value) => value + 1); }}>{t("checker.retry")}</button></div>}
+        {expired && <p className="checker-message" role="status">{t("checker.expired")}</p>}
+        {!published && !loadError && <p className="checker-message" role="status">{t("checker.loading")}</p>}
+        {evaluationError && <p className="checker-message" role="alert">{t("checker.eval_error")}</p>}
       </form>
 
       <VaultPanel
@@ -296,8 +302,8 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
       <section aria-live="polite" aria-atomic="true">
         {decision && (
           <div className="panel result" data-outcome={decision.outcome}>
-            <p className="eyebrow">{hypotheticalActive ? "Hypothetical What-If result" : "Your result"}</p>
-            <h2 ref={resultHeading} tabIndex={-1}>{outcomes[decision.outcome]}</h2>
+            <p className="eyebrow">{hypotheticalActive ? t("checker.hypothetical_eyebrow") : t("checker.result_eyebrow")}</p>
+            <h2 ref={resultHeading} tabIndex={-1}>{t(outcomeKeys[decision.outcome])}</h2>
             {hypotheticalActive && (
               <p className="checker-message" role="status">
                 Viewing a hypothetical change evaluated locally in your browser.
@@ -306,13 +312,13 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
             )}
             {decision.criteria?.length > 0 && (
               <ul className="criteria">
-                {decision.criteria.map((item) => <li key={item.id}><strong>{resultLabels[item.result]}</strong>{check.criteria[item.id] ?? item.id}</li>)}
+                {decision.criteria.map((item) => <li key={item.id}><strong>{t(resultLabelKeys[item.result])}</strong>{check.criteria[item.id] ?? item.id}</li>)}
               </ul>
             )}
             {decision.missing_inputs?.length > 0 && (
-              <div className="missing-answers"><h3>Answers that could change this result</h3><ul>{decision.missing_inputs.map((id) => <li key={id}>{check.questions[id]?.label ?? id}</li>)}</ul></div>
+              <div className="missing-answers"><h3>{t("checker.missing_heading")}</h3><ul>{decision.missing_inputs.map((id) => <li key={id}>{check.questions[id]?.label ?? id}</li>)}</ul></div>
             )}
-            <p>The issuing agency makes the final decision.</p>
+            <p>{t("checker.final_decision_note")}</p>
             <p className="source-date">Rule {decision.version} · {decision.status} · {displayDate(decision.as_of)}</p>
           </div>
         )}
@@ -347,7 +353,7 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
                       {item.thresholdHint ? ` · ${item.thresholdHint}` : ""}
                     </p>
                     <p className="muted">
-                      Result if changed: {outcomes[item.counterfactualOutcome]}
+                      Result if changed: {t(outcomeKeys[item.counterfactualOutcome])}
                     </p>
                   </div>
                   <button
