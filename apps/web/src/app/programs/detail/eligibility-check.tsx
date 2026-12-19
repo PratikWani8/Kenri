@@ -4,8 +4,14 @@ import { VaultPanel } from "./vault-panel";
 import { EligibilityReceiptPanel } from "./eligibility-receipt-panel";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { displayDate, type Check } from "../../../lib/programs";
-import { ensureWasmEngine, type WasmDecision } from "../../../lib/wasm-engine";
-import { collectEligibilityAnswers, type EligibilityInput } from "../../../lib/eligibility-answers";
+import { ensureWasmEngine, evaluateWithWasm, type WasmDecision } from "../../../lib/wasm-engine";
+import { collectEligibilityAnswers, type EligibilityAnswer, type EligibilityInput } from "../../../lib/eligibility-answers";
+import {
+  analyzeWhatIfSensitivity,
+  formatSensitivityValue,
+  type SensitivityItem,
+  type SensitivityRulepack,
+} from "../../../lib/what-if-sensitivity";
 import { Icon } from "../../ui-icon";
 
 const outcomes: Record<WasmDecision["outcome"], string> = {
@@ -39,6 +45,10 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
   const [evaluationError, setEvaluationError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [answered, setAnswered] = useState(0);
+  const [originalAnswers, setOriginalAnswers] = useState<Record<string, EligibilityAnswer> | null>(null);
+  const [hypotheticalActive, setHypotheticalActive] = useState(false);
+  const [sensitivityItems, setSensitivityItems] = useState<SensitivityItem[]>([]);
+  const [whatIfError, setWhatIfError] = useState(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -87,10 +97,101 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
   function clearResult() {
     setDecision(undefined);
     setEvaluationError(false);
+    setSensitivityItems([]);
+    setWhatIfError(false);
+    setHypotheticalActive(false);
+  }
+
+  function applyAnswerToForm(form: HTMLFormElement, id: string, value: EligibilityAnswer | undefined) {
+    const field = form.elements.namedItem(id);
+    if (!field) return;
+    if (field instanceof RadioNodeList) {
+      const target = value === true ? "yes" : value === false ? "no" : "";
+      for (const el of Array.from(field)) {
+        if (el instanceof HTMLInputElement) el.checked = el.value === target;
+      }
+      return;
+    }
+    if (field instanceof HTMLInputElement) {
+      field.value = value === undefined ? "" : String(value);
+    }
+  }
+
+  function runWhatIfEvaluation(baseAnswers: Record<string, EligibilityAnswer>, baseDecision: WasmDecision, today: string) {
+    if (!published || typeof window.kenriEvaluate !== "function") {
+      setSensitivityItems([]);
+      return;
+    }
+    try {
+      const items = analyzeWhatIfSensitivity({
+        rulepack: published.rulepack as SensitivityRulepack,
+        questions: check.questions,
+        answers: baseAnswers,
+        baselineDecision: baseDecision,
+        asOf: today,
+        evaluate: window.kenriEvaluate,
+      });
+      setSensitivityItems(items);
+      setWhatIfError(false);
+    } catch {
+      setSensitivityItems([]);
+      setWhatIfError(true);
+    }
+  }
+
+  function tryWhatIfValue(item: SensitivityItem) {
+    const form = formRef.current;
+    const today = localDate();
+    if (!form || !published || typeof window.kenriEvaluate !== "function" || today > published.review_due) {
+      setWhatIfError(true);
+      return;
+    }
+    try {
+      const currentAnswers = originalAnswers ?? collectEligibilityAnswers(
+        published.rulepack.inputs,
+        (id) => new FormData(form).get(id),
+        check.questions,
+      );
+      if (!originalAnswers) setOriginalAnswers(currentAnswers);
+      const nextAnswers: Record<string, EligibilityAnswer> = {
+        ...currentAnswers,
+        [item.inputId]: item.suggestedValue,
+      };
+      const result = evaluateWithWasm(published.rulepack, nextAnswers, today);
+      if (!result || !Object.hasOwn(outcomes, result.outcome)) {
+        setWhatIfError(true);
+        return;
+      }
+      applyAnswerToForm(form, item.inputId, item.suggestedValue);
+      setAnswered([...new FormData(form).values()].filter(Boolean).length);
+      setHypotheticalActive(true);
+      setDecision(result);
+      runWhatIfEvaluation(nextAnswers, result, today);
+    } catch {
+      setWhatIfError(true);
+    }
+  }
+
+  function resetToOriginalAnswers() {
+    const form = formRef.current;
+    const today = localDate();
+    if (!form || !published || !originalAnswers) return;
+    for (const { id } of published.rulepack.inputs) {
+      applyAnswerToForm(form, id, originalAnswers[id]);
+    }
+    setAnswered([...new FormData(form).values()].filter(Boolean).length);
+    setHypotheticalActive(false);
+    setWhatIfError(false);
+    const result = evaluateWithWasm(published.rulepack, originalAnswers, today);
+    if (result && Object.hasOwn(outcomes, result.outcome)) {
+      setDecision(result);
+      runWhatIfEvaluation(originalAnswers, result, today);
+    }
   }
 
   function updateAnswers(event: FormEvent<HTMLFormElement>) {
     clearResult();
+    setOriginalAnswers(null);
     setAnswered([...new FormData(event.currentTarget).values()].filter(Boolean).length);
   }
 
@@ -112,9 +213,12 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
         (id) => form.get(id),
         check.questions,
       );
-      const result = JSON.parse(window.kenriEvaluate(JSON.stringify(published.rulepack), JSON.stringify(answers), today)) as WasmDecision;
-      if (!Object.hasOwn(outcomes, result.outcome)) throw new Error("Invalid outcome");
+      const result = evaluateWithWasm(published.rulepack, answers, today);
+      if (!result || !Object.hasOwn(outcomes, result.outcome)) throw new Error("Invalid outcome");
+      setOriginalAnswers(answers);
+      setHypotheticalActive(false);
       setDecision(result);
+      runWhatIfEvaluation(answers, result, today);
     } catch {
       setEvaluationError(true);
     }
@@ -192,8 +296,14 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
       <section aria-live="polite" aria-atomic="true">
         {decision && (
           <div className="panel result" data-outcome={decision.outcome}>
-            <p className="eyebrow">Your result</p>
+            <p className="eyebrow">{hypotheticalActive ? "Hypothetical What-If result" : "Your result"}</p>
             <h2 ref={resultHeading} tabIndex={-1}>{outcomes[decision.outcome]}</h2>
+            {hypotheticalActive && (
+              <p className="checker-message" role="status">
+                Viewing a hypothetical change evaluated locally in your browser.
+                {" "}<button type="button" className="secondary" onClick={resetToOriginalAnswers}>Reset to original answers</button>
+              </p>
+            )}
             {decision.criteria?.length > 0 && (
               <ul className="criteria">
                 {decision.criteria.map((item) => <li key={item.id}><strong>{resultLabels[item.result]}</strong>{check.criteria[item.id] ?? item.id}</li>)}
@@ -207,6 +317,53 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
           </div>
         )}
       </section>
+      {decision && (
+        <section className="panel" aria-label="What-If sensitivity explorer">
+          <header className="checker-header">
+            <div>
+              <h3>What-If sensitivity explorer</h3>
+              <p className="muted">Deterministic local counterfactual checks using kenri.wasm. Nothing leaves this device.</p>
+            </div>
+            {hypotheticalActive && (
+              <button type="button" className="secondary" onClick={resetToOriginalAnswers}>
+                Reset to original answers
+              </button>
+            )}
+          </header>
+          {whatIfError && <p className="checker-message" role="alert">Could not run a hypothetical comparison for this rule.</p>}
+          {!whatIfError && sensitivityItems.length === 0 && (
+            <p className="muted">No numeric or boolean threshold adjustments were detected for this rulepack.</p>
+          )}
+          {sensitivityItems.length > 0 && (
+            <ul className="criteria" aria-label="Boundary sensitivity scenarios">
+              {sensitivityItems.map((item) => (
+                <li key={item.inputId}>
+                  <strong>{item.changesOutcome ? "Changes outcome" : "No outcome change"}</strong>
+                  <div>
+                    <p>{item.label}</p>
+                    <p className="muted">
+                      Current: {formatSensitivityValue(item.currentValue, item.type, item.currency)}
+                      {" · "}If changed to: {formatSensitivityValue(item.suggestedValue, item.type, item.currency)}
+                      {item.thresholdHint ? ` · ${item.thresholdHint}` : ""}
+                    </p>
+                    <p className="muted">
+                      Result if changed: {outcomes[item.counterfactualOutcome]}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => tryWhatIfValue(item)}
+                    aria-label={`Try hypothetical value ${formatSensitivityValue(item.suggestedValue, item.type, item.currency)} for ${item.label}`}
+                  >
+                    Try this value
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       {decision && <EligibilityReceiptPanel key={`${decision.scheme_id}:${decision.decision_digest}`} decision={decision} />}
     </div>
   );
