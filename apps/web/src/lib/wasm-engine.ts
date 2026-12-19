@@ -47,3 +47,31 @@ export async function ensureWasmEngine(): Promise<boolean> {
   if (!ready) wasmReady = null;
   return ready;
 }
+
+/**
+ * Evaluates a rulepack locally via window.kenriEvaluate without any network I/O.
+ * Returns null if the WASM engine is unavailable or returns an invalid payload.
+ */
+export function evaluateWithWasm(
+  rulepack: unknown,
+  answers: Record<string, unknown>,
+  asOf: string,
+): WasmDecision | null {
+  if (typeof window === "undefined" || typeof window.kenriEvaluate !== "function") {
+    return null;
+  }
+  try {
+    const raw = window.kenriEvaluate(
+      JSON.stringify(rulepack),
+      JSON.stringify(answers),
+      asOf,
+    );
+    const parsed = JSON.parse(raw) as WasmDecision;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.outcome !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
