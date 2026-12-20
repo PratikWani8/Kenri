@@ -135,6 +135,23 @@ func TestSumDecimalAndOverflow(t *testing.T) {
 		t.Fatalf("expected Decimal 0.3, got %T %v", res.val, res.val)
 	}
 
+	// Unnormalized integral Decimal does not overflow needlessly during scale alignment.
+	normCtx := &evalCtx{
+		env: map[string]any{
+			"members": []map[string]any{
+				{"share": int64(math.MaxInt64 - 1)},
+				{"share": Decimal{Scaled: 10, Scale: 1}},
+			},
+		},
+	}
+	normRes, err := normCtx.eval(ast)
+	if err != nil {
+		t.Fatalf("unexpected sum error for unnormalized integral Decimal: %v", err)
+	}
+	if normRes.val != int64(math.MaxInt64) {
+		t.Fatalf("expected int64 MaxInt64, got %T %v", normRes.val, normRes.val)
+	}
+
 	// Decimal overflow returns an error instead of wrapping.
 	ovCtx := &evalCtx{
 		env: map[string]any{
