@@ -104,13 +104,35 @@ export default function ProgramDetailPage() {
 
   const check = toCheckFromLive(program);
 
+  const rawCriteria = (
+    program.rulepack_spec as { criteria?: unknown } | undefined
+  )?.criteria;
+  const verificationDocs: { id: string; label: string }[] = Array.isArray(rawCriteria)
+    ? rawCriteria
+      .filter(
+        (item): item is { id: string; kind?: string; label?: string; description?: string } =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof (item as { id?: unknown }).id === "string" &&
+          (item as { kind?: unknown }).kind === "verify",
+      )
+      .map((item) => ({
+        id: item.id,
+        label:
+          (typeof item.label === "string" && item.label.trim()) ||
+          (typeof item.description === "string" && item.description.trim()) ||
+          (check?.criteria && Object.hasOwn(check.criteria, item.id) ? check.criteria[item.id] : "") ||
+          item.id.replace(/[_-]+/g, " "),
+      }))
+    : [];
+
   return (
     <main id="main" className="shell detail">
-      <Link className="back-link" href={returnHref}>
+      <Link className="back-link no-print" href={returnHref}>
         <Icon name="back" /> {t("detail.back")}
       </Link>
 
-      <section className="detail-intro">
+      <section className="detail-intro no-print">
         <div className="detail-meta">
           <CategoryIcon category={program.category} />
 
@@ -147,7 +169,7 @@ export default function ProgramDetailPage() {
         )}
       </section>
 
-      <div className={check ? "detail-grid" : "detail-grid guidance-only"}>
+      <div className={check ? "detail-grid no-print" : "detail-grid guidance-only no-print"}>
         {check && (
           <EligibilityCheck
             key={program.id}
@@ -192,6 +214,87 @@ export default function ProgramDetailPage() {
           </p>
         </aside>
       </div>
+
+      <section
+        className="panel print-checklist"
+        aria-labelledby="print-checklist-heading"
+      >
+        <div className="print-checklist-header">
+          <div>
+            <p className="eyebrow">Official next-steps checklist</p>
+            <h2 id="print-checklist-heading">{program.title}</h2>
+            <p className="source-date">
+              {program.authority} <span aria-hidden="true">·</span> {program.region}{" "}
+              <span aria-hidden="true">·</span> {program.category}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="secondary no-print"
+            onClick={() => window.print()}
+            aria-label={`Print official next-steps checklist for ${program.title}`}
+          >
+            Print Checklist
+          </button>
+        </div>
+
+        <p className="print-privacy-note">
+          This checklist includes only official scheme guidance and document requirements. Personal eligibility answers are never included.
+        </p>
+
+        <dl className="print-checklist-meta">
+          <div>
+            <dt>Official source URL</dt>
+            <dd>
+              <a className="print-source-url" href={program.source} rel="noreferrer">
+                {program.source}
+              </a>
+            </dd>
+          </div>
+          <div>
+            <dt>Published date</dt>
+            <dd>
+              <time dateTime={program.published_at.slice(0, 10)}>
+                {displayDate(program.published_at.slice(0, 10))}
+              </time>
+            </dd>
+          </div>
+          {check && (
+            <div>
+              <dt>Rulepack reference</dt>
+              <dd>{check.id}</dd>
+            </div>
+          )}
+        </dl>
+
+        <h3>Required verification documents</h3>
+        {verificationDocs.length > 0 ? (
+          <ul className="print-checklist-items">
+            {verificationDocs.map((doc) => (
+              <li key={doc.id}>
+                <span className="print-checkbox" aria-hidden="true" />
+                <span>{doc.label}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="print-checklist-items">
+            <li>
+              <span className="print-checkbox" aria-hidden="true" />
+              <span>
+                Review the official source page for the current list of required identity, residency, or income documents.
+              </span>
+            </li>
+          </ul>
+        )}
+
+        <h3>Official next steps</h3>
+        {check?.scope && <p>{check.scope}</p>}
+        <p>
+          {check?.next ??
+            `Visit the official guidance from ${program.authority} to confirm current eligibility rules and application steps.`}
+        </p>
+      </section>
     </main>
   );
 }
