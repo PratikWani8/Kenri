@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { KenriClient, KenriApiError } from './index.mjs';
+import { KenriClient, KenriLocalClient, KenriApiError } from './index.mjs';
 
 function recordingClient() {
   const calls = [];
@@ -128,4 +128,70 @@ test('a caller AbortSignal still aborts the request', async () => {
   const pending = client._request('/v1/schemes', { signal: controller.signal });
   controller.abort();
   await assert.rejects(pending, /aborted/);
+});
+
+test('KenriLocalClient evaluate and screen match the HTTP client contract without network calls', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => {
+    assert.fail('KenriLocalClient must not make HTTP requests');
+  });
+
+  let initCount = 0;
+  const local = new KenriLocalClient({
+    loadEngine: async () => {
+      initCount++;
+      return (rulepackJson, inputsJson, asOf) => {
+        const rp = JSON.parse(rulepackJson);
+        const inp = JSON.parse(inputsJson);
+        return JSON.stringify({
+          scheme_id: rp.id,
+          as_of: asOf,
+          outcome: inp.enrolled ? 'eligible' : 'ineligible',
+          criteria: [],
+          missing_inputs: [],
+        });
+      };
+    },
+  });
+
+  const [single, batch] = await Promise.all([
+    local.evaluate({ id: 's1' }, { enrolled: true }, '2026-12-20'),
+    local.screen([{ id: 's1' }, { id: 's2' }], { enrolled: false }, '2026-12-20'),
+  ]);
+
+  assert.equal(initCount, 1, 'concurrent calls must share one initialization');
+  assert.equal(single.data.scheme_id, 's1');
+  assert.equal(single.data.outcome, 'eligible');
+  assert.equal(batch.data.length, 2);
+  assert.equal(batch.data[0].outcome, 'ineligible');
+  assert.equal(batch.data[1].scheme_id, 's2');
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('KenriLocalClient clears failed initialization so later calls can retry', async () => {
+  let attempts = 0;
+  const local = new KenriLocalClient({
+    loadEngine: async () => {
+      attempts++;
+      if (attempts === 1) {
+        throw new Error('wasm load failed');
+      }
+      return () => JSON.stringify({ outcome: 'needs_info', criteria: [], missing_inputs: [] });
+    },
+  });
+
+  await assert.rejects(() => local.evaluate({ id: 's1' }, {}, '2026-12-20'), /wasm load failed/);
+  const recovered = await local.evaluate({ id: 's1' }, {}, '2026-12-20');
+  assert.equal(recovered.data.outcome, 'needs_info');
+  assert.equal(attempts, 2);
+});
+
+test('KenriLocalClient rejects invalid arguments cleanly', async () => {
+  const local = new KenriLocalClient({
+    evaluator: () => JSON.stringify({ outcome: 'eligible' }),
+  });
+
+  await assert.rejects(() => local.evaluate(null, {}, '2026-12-20'), TypeError);
+  await assert.rejects(() => local.evaluate({ id: 's1' }, null, '2026-12-20'), TypeError);
+  await assert.rejects(() => local.evaluate({ id: 's1' }, {}, ''), TypeError);
+  await assert.rejects(() => local.screen('not-an-array', {}, '2026-12-20'), TypeError);
 });
