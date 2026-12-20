@@ -1,3 +1,5 @@
+import { loadWasmEngine } from './widget/wasm-loader.mjs';
+
 export class KenriApiError extends Error {
   constructor(status, code, message, details = []) {
     super(message);
@@ -84,5 +86,81 @@ export class KenriClient {
       method: 'POST',
       body: JSON.stringify({ scheme_id: schemeId, version, inputs, as_of: asOf, consent }),
     });
+  }
+}
+
+export class KenriLocalClient {
+  constructor(options = {}) {
+    this._loadEngine =
+      typeof options.loadEngine === 'function' ? options.loadEngine : loadWasmEngine;
+    this._evaluator =
+      typeof options.evaluator === 'function' ? options.evaluator : null;
+    this._initPromise = null;
+  }
+
+  async _ensureEvaluator() {
+    if (this._evaluator) {
+      return this._evaluator;
+    }
+    if (!this._initPromise) {
+      this._initPromise = Promise.resolve()
+        .then(() => this._loadEngine())
+        .then((fn) => {
+          if (typeof fn !== 'function') {
+            throw new Error('Eligibility engine initialization failed.');
+          }
+          this._evaluator = fn;
+          return fn;
+        })
+        .catch((err) => {
+          this._initPromise = null;
+          throw err;
+        });
+    }
+    return this._initPromise;
+  }
+
+  async evaluate(rulepack, inputs, asOf) {
+    if (!rulepack || typeof rulepack !== 'object' || Array.isArray(rulepack)) {
+      throw new TypeError('rulepack must be a non-null object.');
+    }
+    if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
+      throw new TypeError('inputs must be a non-null object.');
+    }
+    if (typeof asOf !== 'string' || asOf.trim() === '') {
+      throw new TypeError('asOf must be a non-empty ISO date string.');
+    }
+
+    const evaluator = await this._ensureEvaluator();
+    const raw = evaluator(
+      JSON.stringify(rulepack),
+      JSON.stringify(inputs),
+      asOf,
+    );
+    const decision = JSON.parse(raw);
+    return { data: decision };
+  }
+
+  async screen(rulepacks, inputs, asOf) {
+    if (!Array.isArray(rulepacks)) {
+      throw new TypeError('rulepacks must be an array.');
+    }
+    if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
+      throw new TypeError('inputs must be a non-null object.');
+    }
+    if (typeof asOf !== 'string' || asOf.trim() === '') {
+      throw new TypeError('asOf must be a non-empty ISO date string.');
+    }
+
+    const evaluator = await this._ensureEvaluator();
+    const inputsJson = JSON.stringify(inputs);
+    const data = rulepacks.map((rulepack) => {
+      if (!rulepack || typeof rulepack !== 'object' || Array.isArray(rulepack)) {
+        throw new TypeError('Each rulepack must be a non-null object.');
+      }
+      const raw = evaluator(JSON.stringify(rulepack), inputsJson, asOf);
+      return JSON.parse(raw);
+    });
+    return { data };
   }
 }
