@@ -95,3 +95,18 @@ export declare class KenriClient {
     consent: boolean,
   ): Promise<JsonObject>;
 }
+
+export type WasmEvaluator = (rulepackJson: string, inputsJson: string, asOf: string) => string;
+
+export interface KenriLocalClientOptions {
+  /** Optional custom async loader returning the WASM evaluator function. */
+  loadEngine?: () => Promise<WasmEvaluator>;
+  /** Optional pre-initialized WASM evaluator function. */
+  evaluator?: WasmEvaluator;
+}
+
+export declare class KenriLocalClient {
+  constructor(options?: KenriLocalClientOptions);
+  evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string): Promise<EvaluateResponse>;
+  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string): Promise<ScreenResponse>;
+}
