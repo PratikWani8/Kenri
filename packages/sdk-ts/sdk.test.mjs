@@ -321,3 +321,30 @@ test('KenriClient cancels discarded retry response body and preserves mid-body a
   const abortClient = new KenriClient('http://localhost:8080', abortFetch);
   await assert.rejects(() => abortClient.listSchemes({}, { signal: controller.signal }), /mid-body-abort/);
 });
+
+test('loadWasmEngine shares promise identity and enforces expectedSha256 on reuse', async () => {
+  const { loadWasmEngine } = await import('./widget/wasm-loader.mjs');
+  const prevEval = globalThis.kenriEvaluate;
+  globalThis.kenriEvaluate = () => '{}';
+  try {
+    const first = loadWasmEngine();
+    const second = loadWasmEngine();
+    assert.equal(first, second, 'calls without expectedSha256 must return the exact same Promise');
+    assert.equal(typeof (await first), 'function');
+
+    await assert.rejects(
+      () => loadWasmEngine({ expectedSha256: '0'.repeat(64) }),
+      /integrity check failed/i,
+    );
+    await assert.rejects(
+      () => loadWasmEngine({ expectedSha256: 'not-a-hex-digest' }),
+      /Invalid expectedSha256/i,
+    );
+  } finally {
+    if (prevEval === undefined) {
+      delete globalThis.kenriEvaluate;
+    } else {
+      globalThis.kenriEvaluate = prevEval;
+    }
+  }
+});
