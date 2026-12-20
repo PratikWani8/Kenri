@@ -76,15 +76,15 @@ class KenriClient:
         req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode("utf-8", "replace")
                 status = getattr(resp, "status", 200)
                 try:
+                    raw = resp.read().decode("utf-8")
                     return json.loads(raw)
-                except ValueError as exc:
+                except (UnicodeDecodeError, ValueError) as exc:
                     raise KenriApiError(
                         status,
                         "invalid_json",
-                        "expected a JSON response body",
+                        "expected a valid UTF-8 JSON response body",
                     ) from exc
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", "replace")
@@ -139,11 +139,11 @@ class KenriClient:
         include_hints: bool | None = None,
         provenances: dict[str, str] | None = None,
     ) -> EvaluateResponse:
+        if provenances is not None:
+            raise ValueError("provenances is not supported without a server-verified trust source")
         payload: dict[str, Any] = {"rulepack": rulepack, "inputs": inputs, "as_of": as_of}
         if include_hints is not None:
             payload["include_hints"] = include_hints
-        if provenances is not None:
-            payload["provenances"] = provenances
         return self._request("/v1/evaluate", method="POST", payload=payload)
 
     def screen(
@@ -155,11 +155,11 @@ class KenriClient:
         include_hints: bool | None = None,
         provenances: dict[str, str] | None = None,
     ) -> ScreenResponse:
+        if provenances is not None:
+            raise ValueError("provenances is not supported without a server-verified trust source")
         payload: dict[str, Any] = {"rulepacks": rulepacks, "inputs": inputs, "as_of": as_of}
         if include_hints is not None:
             payload["include_hints"] = include_hints
-        if provenances is not None:
-            payload["provenances"] = provenances
         return self._request("/v1/screen", method="POST", payload=payload)
 
     def generate_packet(
