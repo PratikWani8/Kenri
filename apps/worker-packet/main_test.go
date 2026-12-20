@@ -275,3 +275,33 @@ func TestRunCLI(t *testing.T) {
 		t.Fatalf("unexpected CLI output: %s", out.String())
 	}
 }
+
+func FuzzResolveTemplatePath(f *testing.F) {
+	root := f.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "valid.json"), []byte(`{}`), 0o600); err != nil {
+		f.Fatalf("seed file: %v", err)
+	}
+	for _, seed := range []string{
+		"",
+		"valid.json",
+		"../secret.json",
+		"a/../../b",
+		"/etc/passwd",
+		"a\\..\\b",
+		"bad\x00path",
+		"..",
+		".",
+	} {
+		f.Add(seed)
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		f.Fatalf("eval root: %v", err)
+	}
+	f.Fuzz(func(t *testing.T, rel string) {
+		got, err := ResolveTemplatePath(root, rel)
+		if err == nil && !isWithinRoot(rootReal, got) {
+			t.Fatalf("ResolveTemplatePath escaped root for %q: %s", rel, got)
+		}
+	})
+}
