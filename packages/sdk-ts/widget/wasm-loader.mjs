@@ -114,10 +114,15 @@ async function initializeEngine(options = {}) {
   return evaluator;
 }
 
-export async function loadWasmEngine(options = {}) {
-  const expected = options.expectedSha256
-    ? normalizeHexDigest(options.expectedSha256)
-    : null;
+export function loadWasmEngine(options = {}) {
+  let expected = null;
+  if (options.expectedSha256) {
+    try {
+      expected = normalizeHexDigest(options.expectedSha256);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
 
   if (!enginePromise) {
     enginePromise = initializeEngine(options).catch((error) => {
@@ -127,9 +132,12 @@ export async function loadWasmEngine(options = {}) {
     });
   }
 
-  const evaluator = await enginePromise;
-  if (expected) {
-    assertDigestMatches(loadedDigest, expected);
+  if (!expected) {
+    return enginePromise;
   }
-  return evaluator;
+
+  return enginePromise.then((evaluator) => {
+    assertDigestMatches(loadedDigest, expected);
+    return evaluator;
+  });
 }
