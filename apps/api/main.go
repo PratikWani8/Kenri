@@ -57,9 +57,10 @@ type SchemeEntry struct {
 }
 
 type evaluateRequest struct {
-	Rulepack *engine.Rulepack `json:"rulepack"`
-	Inputs   engine.Inputs    `json:"inputs"`
-	AsOf     string           `json:"as_of"`
+	Rulepack     *engine.Rulepack `json:"rulepack"`
+	Inputs       engine.Inputs    `json:"inputs"`
+	AsOf         string           `json:"as_of"`
+	IncludeHints *bool            `json:"include_hints,omitempty"`
 }
 
 type screenRequest struct {
@@ -67,6 +68,7 @@ type screenRequest struct {
 	Rulepacks    []engine.Rulepack `json:"rulepacks,omitempty"`
 	Inputs       engine.Inputs     `json:"inputs"`
 	AsOf         string            `json:"as_of"`
+	IncludeHints *bool             `json:"include_hints,omitempty"`
 }
 type packetRequest struct {
 	SchemeID string        `json:"scheme_id"`
@@ -388,7 +390,11 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, "missing_rulepack", "rulepack is required")
 			return
 		}
-		dec, err := engine.Evaluate(req.Rulepack, req.Inputs, req.AsOf, engine.Options{IncludeHints: true})
+		includeHints := true
+		if req.IncludeHints != nil {
+			includeHints = *req.IncludeHints
+		}
+		dec, err := engine.Evaluate(req.Rulepack, req.Inputs, req.AsOf, engine.Options{IncludeHints: includeHints})
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "evaluation_error", err.Error())
 			return
@@ -438,8 +444,12 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 				strings.TrimSpace(req.Jurisdiction),
 			)
 
+			includeHints := true
+			if req.IncludeHints != nil {
+				includeHints = *req.IncludeHints
+			}
 			options := engine.Options{
-				IncludeHints: true,
+				IncludeHints: includeHints,
 			}
 
 			var decisions []engine.Decision
