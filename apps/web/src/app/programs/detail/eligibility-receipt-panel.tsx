@@ -4,8 +4,11 @@ import { useState, type ChangeEvent } from "react";
 import type { WasmDecision } from "../../../lib/wasm-engine";
 import {
   generateReceiptKeyPair, signEligibilityReceipt, verifyEligibilityReceipt,
-  exportReceiptPublicKeyJwk, importReceiptPublicKeyJwk, exportReceiptPublicKeySpki,
+  exportReceiptPublicKeyJwk, importReceiptPublicKeyJwk,
 } from "../../../../../../packages/consent/receipts.mjs";
+import {
+  encryptForRecipient, importECDHPublicKeyJwk,
+} from "../../../../../../packages/consent/sharing.mjs";
 import {
   serializeEligibilityReceipt, parseEligibilityReceipt,
 } from "../../../../../../packages/packet/eligibility_receipt.mjs";
@@ -26,6 +29,9 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
   const [trustedKey, setTrustedKey] = useState("");
   const [message, setMessage] = useState("");
   const [verification, setVerification] = useState("");
+  const [caseworkerKey, setCaseworkerKey] = useState("");
+  const [encryptedPayload, setEncryptedPayload] = useState("");
+  const [shareMessage, setShareMessage] = useState("");
 
   async function exportReceipt() {
     setBusy(true);
@@ -84,6 +90,57 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
     setVerification("");
   }
 
+  async function encryptForCaseworker() {
+    setBusy(true);
+    setShareMessage("");
+    setEncryptedPayload("");
+    try {
+      const trimmed = caseworkerKey.trim();
+      if (!trimmed) {
+        setShareMessage("Paste the caseworker's ECDH P-256 public key (JWK).");
+        return;
+      }
+      const jwk = JSON.parse(trimmed) as JsonWebKey;
+      const recipientKey = await importECDHPublicKeyJwk(jwk);
+      const source = receiptJson.trim()
+        ? JSON.parse(receiptJson)
+        : await (async () => {
+          const pair = await generateReceiptKeyPair();
+          const signed = await signEligibilityReceipt(pair.privateKey, decision);
+          const publicJwk = await exportReceiptPublicKeyJwk(pair.publicKey);
+          const json = serializeEligibilityReceipt(signed, publicJwk);
+          setReceiptJson(json);
+          setSignerKey(JSON.stringify(publicJwk));
+          return JSON.parse(json);
+        })();
+      const envelope = await encryptForRecipient(recipientKey, source);
+      setEncryptedPayload(JSON.stringify(envelope, null, 2));
+      setShareMessage("Receipt encrypted locally for the caseworker. It has not been uploaded anywhere.");
+    } catch {
+      setShareMessage("Could not encrypt receipt. Check that the caseworker key is a valid ECDH P-256 public key (JWK).");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyEncrypted() {
+    try {
+      await navigator.clipboard.writeText(encryptedPayload);
+      setShareMessage("Encrypted payload copied. Share it separately with your caseworker.");
+    } catch {
+      setShareMessage("Clipboard unavailable. Copy the encrypted JSON from the field below.");
+    }
+  }
+
+  function downloadEncrypted() {
+    const url = URL.createObjectURL(new Blob([encryptedPayload], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "kenri-encrypted-receipt.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <details className="panel">
       <summary>Answer-free eligibility receipt (optional)</summary>
@@ -114,6 +171,39 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
         <button type="button" className="secondary" disabled={busy || !receiptJson.trim()} onClick={() => void verify()}>Verify receipt</button>
       </div>
       <p role="status">{verification}</p>
+      <h3>Encrypt receipt for caseworker</h3>
+      <p className="muted">Optional local handoff. The receipt is encrypted in this browser using a fresh ephemeral ECDH P-256 key and is never uploaded to Kenri. Only the caseworker holding the matching private key can decrypt it.</p>
+      <label className="question">
+        Caseworker public key (ECDH P-256 JWK)
+        <textarea
+          value={caseworkerKey}
+          onChange={(event) => {
+            setCaseworkerKey(event.target.value);
+            setEncryptedPayload("");
+            setShareMessage("");
+          }}
+          rows={3}
+          autoComplete="off"
+        />
+      </label>
+      <div className="actions">
+        <button type="button" className="secondary" disabled={busy || !caseworkerKey.trim()} onClick={() => void encryptForCaseworker()}>
+          Encrypt receipt for caseworker
+        </button>
+        <button type="button" className="secondary" disabled={!encryptedPayload || busy} onClick={() => void copyEncrypted()}>
+          Copy encrypted JSON
+        </button>
+        <button type="button" className="secondary" disabled={!encryptedPayload || busy} onClick={downloadEncrypted}>
+          Download encrypted JSON
+        </button>
+      </div>
+      {encryptedPayload && (
+        <label className="question">
+          Encrypted receipt envelope
+          <textarea aria-label="Encrypted receipt envelope" readOnly value={encryptedPayload} rows={6} />
+        </label>
+      )}
+      <p role="status">{shareMessage}</p>
     </details>
   );
 }
