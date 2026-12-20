@@ -1,4 +1,5 @@
 let enginePromise = null;
+let loadedDigest = null;
 
 const runtimeUrl = new URL(
   "./kenri-wasm-runtime.js",
@@ -14,24 +15,27 @@ const DEFAULT_READY_TIMEOUT_MS = 5000;
 
 function normalizeHexDigest(expected) {
   const trimmed = String(expected).trim().toLowerCase();
-  return trimmed.startsWith("sha256:") ? trimmed.slice(7) : trimmed;
-}
-
-async function verifyWasmSha256(bytes, expectedSha256) {
-  if (!expectedSha256) {
-    return;
-  }
-  const expected = normalizeHexDigest(expectedSha256);
-  if (!/^[0-9a-f]{64}$/.test(expected)) {
+  const hex = trimmed.startsWith("sha256:") ? trimmed.slice(7) : trimmed;
+  if (!/^[0-9a-f]{64}$/.test(hex)) {
     throw new Error("Invalid expectedSha256 digest format.");
   }
+  return hex;
+}
+
+async function computeSha256Hex(bytes) {
   if (!globalThis.crypto?.subtle?.digest) {
-    throw new Error("Web Crypto API is unavailable for WASM integrity verification.");
+    return null;
   }
   const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  const actual = Array.from(new Uint8Array(hashBuffer))
+  return Array.from(new Uint8Array(hashBuffer))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+function assertDigestMatches(actual, expected) {
+  if (!actual) {
+    throw new Error("WASM integrity check failed: loaded engine digest is unavailable.");
+  }
   if (actual !== expected) {
     throw new Error("WASM integrity check failed: SHA-256 digest mismatch.");
   }
@@ -49,7 +53,14 @@ async function waitForEvaluator(timeoutMs) {
 }
 
 async function initializeEngine(options = {}) {
+  const expected = options.expectedSha256
+    ? normalizeHexDigest(options.expectedSha256)
+    : null;
+
   if (typeof globalThis.kenriEvaluate === "function") {
+    if (expected) {
+      assertDigestMatches(loadedDigest, expected);
+    }
     return globalThis.kenriEvaluate;
   }
 
@@ -74,7 +85,13 @@ async function initializeEngine(options = {}) {
   }
 
   const bytes = await response.arrayBuffer();
-  await verifyWasmSha256(bytes, options.expectedSha256);
+  const actualDigest = await computeSha256Hex(bytes);
+  if (expected) {
+    if (!globalThis.crypto?.subtle?.digest) {
+      throw new Error("Web Crypto API is unavailable for WASM integrity verification.");
+    }
+    assertDigestMatches(actualDigest, expected);
+  }
 
   const { instance } = await WebAssembly.instantiate(
     bytes,
@@ -84,6 +101,7 @@ async function initializeEngine(options = {}) {
   // Go continues running to expose its JavaScript functions.
   void Promise.resolve(go.run(instance)).catch(() => {
     enginePromise = null;
+    loadedDigest = null;
   });
 
   const timeoutMs =
@@ -91,16 +109,27 @@ async function initializeEngine(options = {}) {
       ? options.readyTimeoutMs
       : DEFAULT_READY_TIMEOUT_MS;
 
-  return waitForEvaluator(timeoutMs);
+  const evaluator = await waitForEvaluator(timeoutMs);
+  loadedDigest = actualDigest;
+  return evaluator;
 }
 
-export function loadWasmEngine(options = {}) {
+export async function loadWasmEngine(options = {}) {
+  const expected = options.expectedSha256
+    ? normalizeHexDigest(options.expectedSha256)
+    : null;
+
   if (!enginePromise) {
     enginePromise = initializeEngine(options).catch((error) => {
       enginePromise = null;
+      loadedDigest = null;
       throw error;
     });
   }
 
-  return enginePromise;
+  const evaluator = await enginePromise;
+  if (expected) {
+    assertDigestMatches(loadedDigest, expected);
+  }
+  return evaluator;
 }
