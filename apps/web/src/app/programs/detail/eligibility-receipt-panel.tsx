@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import type { WasmDecision } from "../../../lib/wasm-engine";
 import {
   generateReceiptKeyPair, signEligibilityReceipt, verifyEligibilityReceipt,
@@ -32,10 +32,18 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
   const [caseworkerKey, setCaseworkerKey] = useState("");
   const [encryptedPayload, setEncryptedPayload] = useState("");
   const [shareMessage, setShareMessage] = useState("");
+  const encryptRevision = useRef(0);
+
+  function invalidateEncryptedPayload() {
+    encryptRevision.current += 1;
+    setEncryptedPayload("");
+    setShareMessage("");
+  }
 
   async function exportReceipt() {
     setBusy(true);
     setMessage("");
+    invalidateEncryptedPayload();
     try {
       // Ephemeral, non-extractable private key stays inside this browser tab.
       // It does NOT make the check an official, issuer-verified determination.
@@ -88,9 +96,11 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
   function onReceiptChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setReceiptJson(event.target.value);
     setVerification("");
+    invalidateEncryptedPayload();
   }
 
   async function encryptForCaseworker() {
+    const revision = ++encryptRevision.current;
     setBusy(true);
     setShareMessage("");
     setEncryptedPayload("");
@@ -109,14 +119,22 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
           const signed = await signEligibilityReceipt(pair.privateKey, decision);
           const publicJwk = await exportReceiptPublicKeyJwk(pair.publicKey);
           const json = serializeEligibilityReceipt(signed, publicJwk);
-          setReceiptJson(json);
-          setSignerKey(JSON.stringify(publicJwk));
+          if (revision === encryptRevision.current) {
+            setReceiptJson(json);
+            setSignerKey(JSON.stringify(publicJwk));
+          }
           return JSON.parse(json);
         })();
       const envelope = await encryptForRecipient(recipientKey, source);
+      if (revision !== encryptRevision.current) {
+        return;
+      }
       setEncryptedPayload(JSON.stringify(envelope, null, 2));
       setShareMessage("Receipt encrypted locally for the caseworker. It has not been uploaded anywhere.");
     } catch {
+      if (revision !== encryptRevision.current) {
+        return;
+      }
       setShareMessage("Could not encrypt receipt. Check that the caseworker key is a valid ECDH P-256 public key (JWK).");
     } finally {
       setBusy(false);
@@ -179,8 +197,7 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
           value={caseworkerKey}
           onChange={(event) => {
             setCaseworkerKey(event.target.value);
-            setEncryptedPayload("");
-            setShareMessage("");
+            invalidateEncryptedPayload();
           }}
           rows={3}
           autoComplete="off"
