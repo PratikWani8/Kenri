@@ -626,13 +626,68 @@ func resolveParameterValue(p ParameterSpec, asOf string) (any, bool) {
 	var bestFrom string
 	found := false
 	for _, pv := range p.Values {
-		if pv.From <= asOf && (!found || pv.From > bestFrom) {
+		if !parameterValueActive(pv, asOf) {
+			continue
+		}
+		if !found || pv.From > bestFrom {
 			chosen = pv.Value
 			bestFrom = pv.From
 			found = true
 		}
 	}
 	return chosen, found
+}
+
+// parameterValueActive reports whether pv applies on asOf.
+// From is inclusive. An empty To stays in force after From. A set To is
+// inclusive, so the value drops out on the following day. A To that is
+// not a real calendar date is treated as inactive rather than compared
+// as a raw string.
+func parameterValueActive(pv ParameterValue, asOf string) bool {
+	if pv.From == "" || pv.From > asOf {
+		return false
+	}
+	if pv.To == "" {
+		return true
+	}
+	// Compare parsed calendar values so an unpadded sunset such as
+	// 2026-6-30 cannot stay active after June merely because raw string
+	// order puts "2026-07-01" before "2026-6-30".
+	cmp, ok := compareISODates(asOf, pv.To)
+	if !ok {
+		return false
+	}
+	return cmp <= 0
+}
+
+func compareISODates(a, b string) (int, bool) {
+	ay, am, ad, err := parseISODate(a)
+	if err != nil {
+		return 0, false
+	}
+	by, bm, bd, err := parseISODate(b)
+	if err != nil {
+		return 0, false
+	}
+	switch {
+	case ay != by:
+		if ay < by {
+			return -1, true
+		}
+		return 1, true
+	case am != bm:
+		if am < bm {
+			return -1, true
+		}
+		return 1, true
+	case ad != bd:
+		if ad < bd {
+			return -1, true
+		}
+		return 1, true
+	default:
+		return 0, true
+	}
 }
 
 func sortedKeys(m map[string]struct{}) []string {
