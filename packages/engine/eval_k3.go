@@ -443,7 +443,7 @@ func (c *evalCtx) evalCall(n *exprNode) (k3Val, error) {
 					useDecimal = true
 				}
 				var err error
-				decTotal, err = AddDecimal(decTotal, d)
+				decTotal, err = AddDecimal(decTotal, d.Normalize())
 				if err != nil {
 					return k3Val{}, err
 				}
