@@ -151,6 +151,8 @@ paths:
                     $ref: "#/components/schemas/Decision"
         "400":
           $ref: "#/components/responses/ErrorResponse"
+        "415":
+          $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ErrorResponse"
         "429":
@@ -184,6 +186,8 @@ paths:
                       $ref: "#/components/schemas/Decision"
         "400":
           $ref: "#/components/responses/ErrorResponse"
+        "415":
+          $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ErrorResponse"
         "429":
@@ -194,27 +198,44 @@ paths:
     post:
       summary: Generate a consent-scoped application packet
       description: >
-        Packet generation is currently unavailable.
-        The endpoint validates the request and explicit consent,
-        then returns HTTP 501 until document generation is implemented.
+        Validates explicit consent and request fields, then forwards packet
+        rendering to the internal packet worker service and returns the
+        rendered packet envelope.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/PacketRequest"
       responses:
         "200":
-          description: >
-            Reserved success response for future packet bundle generation.
-            Not currently returned by the implementation.
+          description: Rendered application packet
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      scheme_id: { type: string }
+                      version: { type: string }
+                      template: { type: string }
+                      fields: { type: object, additionalProperties: true }
         "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ErrorResponse"
         "429":
           $ref: "#/components/responses/RateLimitedResponse"
-        "501":
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/ErrorResponse"
+        "504":
           $ref: "#/components/responses/ErrorResponse"
 components:
   schemas:
