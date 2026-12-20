@@ -6,10 +6,14 @@ info:
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://localhost:8080
+    description: Local development server
 paths:
   /v1/schemes:
     get:
       summary: List schemes in catalog
+      security: []
       parameters:
         - name: jurisdiction
           in: query
@@ -52,6 +56,7 @@ paths:
   /v1/schemes/{id}/versions:
     get:
       summary: List scheme versions and effective dates
+      security: []
       parameters:
         - name: id
           in: path
@@ -85,6 +90,7 @@ paths:
   /healthz:
     get:
       summary: Liveness probe
+      security: []
       responses:
         "200":
           description: Process is up
@@ -98,6 +104,7 @@ paths:
   /readyz:
     get:
       summary: Readiness probe (catalog load state)
+      security: []
       responses:
         "200":
           description: Catalog loaded and ready
@@ -121,6 +128,7 @@ paths:
   /metrics:
     get:
       summary: Payload-free Prometheus metrics
+      security: []
       responses:
         "200":
           description: Prometheus text exposition
@@ -131,6 +139,7 @@ paths:
   /v1/evaluate:
     post:
       summary: Evaluate eligibility for a single scheme
+      security: []
       description: Stateless evaluation without request-body logging.
       requestBody:
         required: false
@@ -160,6 +169,7 @@ paths:
   /v1/screen:
     post:
       summary: Screen a profile across eligibility schemes
+      security: []
       description: >
         Screens against the server-side rulepack catalog by default.
         A jurisdiction may restrict the search.
@@ -197,6 +207,7 @@ paths:
   /v1/packets:
     post:
       summary: Generate a consent-scoped application packet
+      security: []
       description: >
         Validates explicit consent and request fields, then forwards packet
         rendering to the internal packet worker service and returns the
