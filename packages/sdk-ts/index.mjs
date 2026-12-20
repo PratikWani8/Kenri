@@ -45,6 +45,13 @@ function sleepWithSignal(ms, signal) {
   });
 }
 
+function normalizeMaxRetries(value) {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError('maxRetries must be a non-negative integer.');
+  }
+  return value;
+}
+
 export class KenriClient {
   constructor(baseUrl, fetchImpl = globalThis.fetch, options = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
@@ -52,15 +59,16 @@ export class KenriClient {
     // Requests time out after 10s by default, same as the Python SDK;
     // pass timeoutMs: 0 (or null) to disable.
     this.timeoutMs = options.timeoutMs === undefined ? 10000 : options.timeoutMs;
-    this.maxRetries = options.maxRetries === undefined ? 2 : Math.max(0, options.maxRetries);
+    this.maxRetries = options.maxRetries === undefined ? 2 : normalizeMaxRetries(options.maxRetries);
     this.retryBaseDelayMs = options.retryBaseDelayMs === undefined ? 100 : Math.max(0, options.retryBaseDelayMs);
     this.maxRetryDelayMs = options.maxRetryDelayMs === undefined ? 2000 : Math.max(0, options.maxRetryDelayMs);
   }
 
   async _request(path, options = {}) {
     const { timeoutMs = this.timeoutMs, signal, maxRetries = this.maxRetries, ...rest } = options;
+    const retries = normalizeMaxRetries(maxRetries);
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       if (signal?.aborted) {
         throw signal.reason || new DOMException('The operation was aborted.', 'AbortError');
       }
@@ -83,7 +91,8 @@ export class KenriClient {
         clearTimeout(timer);
       }
 
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < retries) {
+        await res.body?.cancel?.().catch(() => {});
         const retryAfter = parseRetryAfterMs(res.headers?.get?.('Retry-After'));
         const expDelay = Math.min(this.retryBaseDelayMs * 2 ** attempt, this.maxRetryDelayMs);
         await sleepWithSignal(retryAfter ?? expDelay, signal);
@@ -92,10 +101,17 @@ export class KenriClient {
 
       // A proxy or gateway can answer with plain text or HTML, so a body that
       // is not JSON must still become a KenriApiError, not a SyntaxError.
+      // Preserve caller cancellation if the signal aborts mid-body.
       let body = null;
       try {
         body = await res.json();
-      } catch {
+      } catch (err) {
+        if (signal?.aborted) {
+          throw signal.reason || err;
+        }
+        if (fetchSignal?.aborted) {
+          throw fetchSignal.reason || err;
+        }
         body = null;
       }
       if (!res.ok) {
