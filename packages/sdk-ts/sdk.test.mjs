@@ -272,3 +272,52 @@ test('KenriClient respects already-aborted per-call signal', async () => {
   controller.abort(new Error('pre-aborted'));
   await assert.rejects(() => client.listSchemes({}, { signal: controller.signal }), /pre-aborted/);
 });
+
+test('KenriClient validates maxRetries in constructor and per-call options', async () => {
+  const { client } = recordingClient();
+  for (const bad of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => new KenriClient('http://localhost:8080', undefined, { maxRetries: bad }), RangeError);
+    await assert.rejects(() => client.listSchemes({}, { maxRetries: bad }), RangeError);
+  }
+});
+
+test('KenriClient cancels discarded retry response body and preserves mid-body abort', async () => {
+  let cancelled = false;
+  let calls = 0;
+  const mockFetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return {
+        ok: false,
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: new Headers({ 'Retry-After': '0' }),
+        body: { cancel: async () => { cancelled = true; } },
+        json: async () => ({ error: { code: 'rate_limited', message: 'retry' } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({ data: { outcome: 'eligible' } }),
+    };
+  };
+  const client = new KenriClient('http://localhost:8080', mockFetch, { maxRetries: 1, retryBaseDelayMs: 1 });
+  const res = await client.evaluate({ id: 's1' }, {}, '2026-12-20');
+  assert.equal(res.data.outcome, 'eligible');
+  assert.equal(cancelled, true);
+
+  const controller = new AbortController();
+  const abortFetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    json: async () => {
+      controller.abort(new Error('mid-body-abort'));
+      throw new Error('aborted');
+    },
+  });
+  const abortClient = new KenriClient('http://localhost:8080', abortFetch);
+  await assert.rejects(() => abortClient.listSchemes({}, { signal: controller.signal }), /mid-body-abort/);
+});
