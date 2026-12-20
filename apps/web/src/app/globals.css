@@ -328,3 +328,33 @@ progress::-moz-progress-bar { background: #825697; }
   .workspace-grid, .workspace-members form, .workspace-account, .workspace-fields-row, .workspace-summary-metrics, .workspace-summary-grid { grid-template-columns: minmax(0, 1fr); }
   .workspace-toolbar { align-items: start; flex-direction: column; }
 }
+
+.print-checklist { margin-top: 1.25rem; }
+.print-checklist-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: .9rem; }
+.print-checklist-header h2 { margin-top: .25rem; overflow-wrap: anywhere; }
+.print-checklist h3 { margin-top: 1.15rem; margin-bottom: .45rem; font-size: 1.1rem; }
+.print-privacy-note { font-size: .88rem; color: var(--muted); padding: .6rem .85rem; border-inline-start: 3px solid var(--violet); background: var(--paper); margin-bottom: .9rem; }
+.print-checklist-meta { display: grid; gap: .6rem; margin: 0 0 .8rem; padding: .85rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--paper); }
+.print-checklist-meta dt { font-size: .78rem; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.print-checklist-meta dd { margin: .15rem 0 0; overflow-wrap: anywhere; word-break: break-word; }
+.print-source-url { overflow-wrap: anywhere; word-break: break-word; }
+.print-checklist-items { list-style: none; padding: 0; margin: .4rem 0 .8rem; display: grid; gap: .5rem; }
+.print-checklist-items li { display: flex; align-items: flex-start; gap: .6rem; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: .5rem; break-inside: avoid; page-break-inside: avoid; }
+.print-checkbox { flex: none; width: 1rem; height: 1rem; margin-top: .2rem; border: 1.5px solid var(--ink); border-radius: .18rem; background: var(--white); }
+
+@page { margin: 1.5cm; }
+@media print {
+  * { box-shadow: none !important; animation: none !important; transition: none !important; }
+  html, body { background: #fff !important; color: #000 !important; font-size: 11pt; line-height: 1.45; }
+  .site-header, .site-footer, .skip, .no-print, .back-link, .detail-intro, .detail-grid { display: none !important; }
+  .shell { width: 100% !important; margin: 0 !important; }
+  .detail { padding: 0 !important; min-height: auto !important; }
+  .print-checklist { display: block !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: #fff !important; color: #000 !important; }
+  .print-checklist h2 { font-size: 18pt; color: #000 !important; break-after: avoid; }
+  .print-checklist h3 { font-size: 12.5pt; color: #000 !important; break-after: avoid; }
+  .print-privacy-note, .print-checklist-meta { background: #fff !important; color: #000 !important; border-color: #000 !important; }
+  .print-checklist-meta dt, .source-date { color: #000 !important; }
+  .print-source-url { color: #000 !important; text-decoration: underline; overflow-wrap: anywhere; word-break: break-word; }
+  .print-checklist-items li { border-color: #000 !important; break-inside: avoid; page-break-inside: avoid; }
+  .print-checkbox { border-color: #000 !important; background: #fff !important; }
+}
