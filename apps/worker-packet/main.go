@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -132,11 +133,57 @@ func RenderPacket(templateRoot string, req RenderRequest) (RenderResponse, error
 		return RenderResponse{}, err
 	}
 
-	info, err := os.Stat(resolved)
+	rootAbs, err := filepath.Abs(templateRoot)
+	if err != nil {
+		return RenderResponse{}, errInvalidTemplatePath
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return RenderResponse{}, errTemplateNotFound
 		}
+		return RenderResponse{}, errInvalidTemplatePath
+	}
+
+	// Match the validated canonical path against entries actually present under rootReal
+	// so filesystem operations never consume a user-controlled path directly.
+	var safePath string
+	var matchedDir bool
+	err = filepath.WalkDir(rootReal, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == resolved {
+			if d.IsDir() {
+				matchedDir = true
+				return fs.SkipAll
+			}
+			safePath = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	if matchedDir {
+		return RenderResponse{}, errInvalidTemplatePath
+	}
+	if safePath == "" {
+		return RenderResponse{}, errTemplateNotFound
+	}
+
+	f, err := os.Open(safePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return RenderResponse{}, errTemplateNotFound
+		}
+		return RenderResponse{}, err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
 		return RenderResponse{}, err
 	}
 	if info.IsDir() {
@@ -146,9 +193,12 @@ func RenderPacket(templateRoot string, req RenderRequest) (RenderResponse, error
 		return RenderResponse{}, errors.New("template exceeds maximum size")
 	}
 
-	raw, err := os.ReadFile(resolved)
+	raw, err := io.ReadAll(io.LimitReader(f, maxTemplateBytes+1))
 	if err != nil {
 		return RenderResponse{}, err
+	}
+	if len(raw) > maxTemplateBytes {
+		return RenderResponse{}, errors.New("template exceeds maximum size")
 	}
 
 	var tpl FormTemplate
