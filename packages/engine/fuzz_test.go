@@ -99,13 +99,13 @@ func FuzzCompileCycle(f *testing.F) {
 			ID:        "fuzz.cycle",
 			Version:   "0.1.0",
 			Status:    "draft",
-			Effective: Effective{From: "2020-01-01"},
+			Effective: EffectiveInterval{From: "2020-01-01"},
 			Derived: []DerivedSpec{
 				{ID: id1, Expr: expr1},
 				{ID: id2, Expr: expr2},
 			},
 			Criteria: []Criterion{
-				{ID: "c1", Kind: "require", Expr: "true"},
+				{ID: "c1", Kind: "require", When: "true"},
 			},
 		}
 		_, _ = Compile(rp)
