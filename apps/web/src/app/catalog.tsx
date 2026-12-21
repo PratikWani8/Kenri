@@ -16,7 +16,7 @@ import {
 } from "../lib/cloud-programs";
 import { CategoryIcon, Icon } from "./ui-icon";
 import { useI18n } from "./locale-provider";
-import { classifyFreshness } from "../lib/freshness";
+import { classifyFreshness, resolveReviewDate } from "../lib/freshness";
 import { groupRegions } from "../lib/region-search";
 
 const popular = ["Income & savings", "Health", "Housing", "Education", "Families"];
@@ -383,12 +383,7 @@ setFacets(page.facets);
                   : qs
                     ? Object.keys(qs).length
                     : 0;
-                const reviewBy =
-                  program.review_by ??
-                  ((program.rulepack_spec as { provenance?: { review_by?: string }; review_by?: string } | undefined)?.provenance?.review_by) ??
-                  ((program.rulepack_spec as { review_by?: string } | undefined)?.review_by) ??
-                  null;
-                const freshness = classifyFreshness(reviewBy);
+                const freshness = classifyFreshness(resolveReviewDate(program));
                 return (
                   <li className="panel program-card" key={program.id}>
                     <div className="card-top">
