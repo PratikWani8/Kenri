@@ -239,6 +239,9 @@ func TestEvalBinaryMoneyComparison(t *testing.T) {
 		{"less same currency", "a < b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 800, Currency: "INR"}}, true, false},
 		{"greater same currency", "a > b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 800, Currency: "INR"}}, false, false},
 		{"currency mismatch", "a < b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 500, Currency: "USD"}}, false, true},
+		{"empty currency", "a < b", map[string]any{"a": Money{Amount: 500, Currency: ""}, "b": Money{Amount: 800, Currency: ""}}, false, true},
+		{"money in mismatch", "a in [b]", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 500, Currency: "USD"}}, false, true},
+		{"money in non-money", "a in [b]", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": int64(500)}, false, true},
 		{"money vs int", "a == b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": int64(500)}, false, true},
 	}
 
