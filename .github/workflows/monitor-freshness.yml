@@ -50,9 +50,9 @@ jobs:
           status=0
           output_file=".monitor-cache/report.txt"
           if [ -n "$MONITOR_ALLOWED_HOSTS" ]; then
-            go run ./apps/monitor/cmd/monitor --live --allowed-hosts "$MONITOR_ALLOWED_HOSTS" --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
+            go run ./apps/monitor/cmd/monitor --live --fail-on-alerts --allowed-hosts "$MONITOR_ALLOWED_HOSTS" --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
           else
-            go run ./apps/monitor/cmd/monitor --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
+            go run ./apps/monitor/cmd/monitor --fail-on-alerts --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
           fi
           {
             echo "## Live program freshness monitor"
