@@ -82,6 +82,11 @@ func main() {
 		if err != nil {
 			return marshalError("invalid options json")
 		}
+		for _, rp := range rps {
+			if rp == nil {
+				return marshalError("rulepack entry must not be null")
+			}
+		}
 		idx := engine.BuildSchemeIndex(rps)
 		decisions, err := idx.Screen(jurisdiction, in, asOf, opts)
 		if err != nil {
