@@ -37,6 +37,36 @@ function todayUtcIso(): string {
 }
 
 /**
+ * Resolves the first non-blank review date candidate from top-level program
+ * metadata and rulepack_spec (preserving review_by precedence over review_due).
+ */
+export function resolveReviewDate(program: {
+  review_by?: string | null;
+  rulepack_spec?: Record<string, unknown>;
+}): string | null {
+  const spec = program.rulepack_spec as
+    | {
+        review_by?: unknown;
+        review_due?: unknown;
+        provenance?: { review_by?: unknown; review_due?: unknown };
+      }
+    | undefined;
+  const candidates = [
+    program.review_by,
+    spec?.provenance?.review_by,
+    spec?.provenance?.review_due,
+    spec?.review_by,
+    spec?.review_due,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+/**
  * Classifies a program's freshness using its ISO review_by date with UTC
  * calendar-day math to avoid timezone off-by-one errors.
  */
