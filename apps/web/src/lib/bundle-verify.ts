@@ -1,28 +1,53 @@
 // Client-side bundle verification: real SHA-256 entry digests and ECDSA
 // P-256 signature checking via WebCrypto, matching tools/bundle (Go).
 //
-// The Go tool signs sha256(json.Marshal(entries)) with ECDSA ASN.1/DER.
-// Here we rebuild the same canonical payload (sorted keys, Go's HTML
+// The Go tool signs sha256(canonical JSON of entries, kid, public_key_pem,
+// and rulepacks) with ECDSA ASN.1/DER. Here we rebuild the same canonical
+// payload (Go struct field order, sorted map keys, omitempty, HTML
 // escaping), convert the DER signature to the raw r||s form WebCrypto
 // expects, and verify against a configured public key — never a key
 // that arrives inside the bundle itself.
 export interface BundleManifest {
   entries: Record<string, string>;
   rulepacks: Array<{
-    schema_version: number;
+    schema_version?: number;
     id: string;
-    version: string;
-    status: string;
-    jurisdiction: string;
-    authority: string;
-    effective: { from: string; to?: string | null };
-    inputs: Array<{ id: string; type: string; currency?: string; mutable?: boolean; ask?: string }>;
-    parameters?: unknown[];
-    derived?: unknown[];
-    criteria: Array<{ id: string; kind: string; when?: string; source: string; clause: string; reason_key?: string; text_key?: string }>;
+    version?: string;
+    status?: string;
+    jurisdiction?: string;
+    authority?: string;
+    effective?: { from?: string; to?: string | null };
+    inputs?: Array<{
+      id: string;
+      type: string;
+      currency?: string;
+      values?: string[];
+      pii?: string;
+      mutable?: boolean;
+      ask?: string;
+    }> | null;
+    parameters?: Array<{
+      id: string;
+      type: string;
+      currency?: string;
+      values: Array<{ from: string; to?: string; value: unknown }> | null;
+      source: string;
+      clause: string;
+    }> | null;
+    derived?: Array<{ id: string; expr: string }> | null;
+    criteria?: Array<{
+      id: string;
+      kind: string;
+      when?: string;
+      source: string;
+      clause: string;
+      reason_key?: string;
+      text_key?: string;
+    }> | null;
   }>;
   signature_hex: string;
   public_key_pem?: string;
+  kid?: string;
 }
 
 export interface BundleVerification {
@@ -43,14 +68,157 @@ export function isValidBundle(data: unknown): data is BundleManifest {
   return typeof b.signature_hex === "string" && /^[0-9a-f]+$/i.test(b.signature_hex);
 }
 
-/** Canonical signed payload: Go json.Marshal of a map (sorted keys). */
-export function canonicalEntriesPayload(entries: Record<string, string>): string {
-  const sorted: Record<string, string> = {};
-  for (const key of Object.keys(entries).sort()) sorted[key] = entries[key];
-  return JSON.stringify(sorted)
+/** Encode a string the way Go encoding/json does, including HTML escaping. */
+export function goJSONString(value: string): string {
+  return JSON.stringify(value)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026");
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function goJSONNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    throw new Error("non-finite number in signed bundle payload");
+  }
+  return JSON.stringify(value);
+}
+
+function canonicalAny(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return goJSONNumber(value);
+  if (typeof value === "string") return goJSONString(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalAny(item)).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return `{${keys.map((key) => `${goJSONString(key)}:${canonicalAny(record[key])}`).join(",")}}`;
+  }
+  throw new Error(`unsupported value in signed bundle payload: ${typeof value}`);
+}
+
+function canonicalStringSlice(values: string[] | null | undefined, omitEmpty: boolean): string | null {
+  if (values == null || values.length === 0) return omitEmpty ? null : values == null ? "null" : "[]";
+  return `[${values.map((value) => goJSONString(value)).join(",")}]`;
+}
+
+function canonicalEntries(entries: Record<string, string>): string {
+  const keys = Object.keys(entries).sort();
+  return `{${keys.map((key) => `${goJSONString(key)}:${goJSONString(entries[key])}`).join(",")}}`;
+}
+
+/** Canonical signed payload: Go json.Marshal of a map (sorted keys). */
+export function canonicalEntriesPayload(entries: Record<string, string>): string {
+  return canonicalEntries(entries);
+}
+
+function canonicalEffective(effective: { from?: string; to?: string | null } | undefined): string {
+  const from = goJSONString(effective?.from ?? "");
+  if (effective?.to == null) return `{"from":${from}}`;
+  return `{"from":${from},"to":${goJSONString(effective.to)}}`;
+}
+
+function canonicalInput(input: NonNullable<BundleManifest["rulepacks"][number]["inputs"]>[number]): string {
+  const parts = [`"id":${goJSONString(input.id ?? "")}`, `"type":${goJSONString(input.type ?? "")}`];
+  if (input.currency) parts.push(`"currency":${goJSONString(input.currency)}`);
+  const values = canonicalStringSlice(input.values, true);
+  if (values) parts.push(`"values":${values}`);
+  if (input.pii) parts.push(`"pii":${goJSONString(input.pii)}`);
+  if (input.mutable) parts.push(`"mutable":true`);
+  if (input.ask) parts.push(`"ask":${goJSONString(input.ask)}`);
+  return `{${parts.join(",")}}`;
+}
+
+function canonicalParameterValue(value: { from: string; to?: string; value: unknown }): string {
+  const parts = [`"from":${goJSONString(value.from ?? "")}`];
+  if (value.to) parts.push(`"to":${goJSONString(value.to)}`);
+  parts.push(`"value":${canonicalAny(value.value)}`);
+  return `{${parts.join(",")}}`;
+}
+
+function canonicalParameter(
+  parameter: NonNullable<BundleManifest["rulepacks"][number]["parameters"]>[number],
+): string {
+  const parts = [`"id":${goJSONString(parameter.id ?? "")}`, `"type":${goJSONString(parameter.type ?? "")}`];
+  if (parameter.currency) parts.push(`"currency":${goJSONString(parameter.currency)}`);
+  const values =
+    parameter.values == null
+      ? "null"
+      : `[${parameter.values.map((value) => canonicalParameterValue(value)).join(",")}]`;
+  parts.push(`"values":${values}`);
+  parts.push(`"source":${goJSONString(parameter.source ?? "")}`);
+  parts.push(`"clause":${goJSONString(parameter.clause ?? "")}`);
+  return `{${parts.join(",")}}`;
+}
+
+function canonicalDerived(derived: { id: string; expr: string }): string {
+  return `{"id":${goJSONString(derived.id ?? "")},"expr":${goJSONString(derived.expr ?? "")}}`;
+}
+
+function canonicalCriterion(
+  criterion: NonNullable<BundleManifest["rulepacks"][number]["criteria"]>[number],
+): string {
+  const parts = [`"id":${goJSONString(criterion.id ?? "")}`, `"kind":${goJSONString(criterion.kind ?? "")}`];
+  if (criterion.when) parts.push(`"when":${goJSONString(criterion.when)}`);
+  parts.push(`"source":${goJSONString(criterion.source ?? "")}`);
+  parts.push(`"clause":${goJSONString(criterion.clause ?? "")}`);
+  if (criterion.reason_key) parts.push(`"reason_key":${goJSONString(criterion.reason_key)}`);
+  if (criterion.text_key) parts.push(`"text_key":${goJSONString(criterion.text_key)}`);
+  return `{${parts.join(",")}}`;
+}
+
+function canonicalObjectSlice<T>(
+  values: T[] | null | undefined,
+  encode: (value: T) => string,
+  omitEmpty: boolean,
+): string | null {
+  if (values == null || values.length === 0) return omitEmpty ? null : values == null ? "null" : "[]";
+  return `[${values.map((value) => encode(value)).join(",")}]`;
+}
+
+function canonicalRulepack(rulepack: BundleManifest["rulepacks"][number]): string {
+  const parts = [
+    `"schema_version":${goJSONNumber(rulepack.schema_version ?? 0)}`,
+    `"id":${goJSONString(rulepack.id ?? "")}`,
+    `"version":${goJSONString(rulepack.version ?? "")}`,
+    `"status":${goJSONString(rulepack.status ?? "")}`,
+    `"jurisdiction":${goJSONString(rulepack.jurisdiction ?? "")}`,
+    `"authority":${goJSONString(rulepack.authority ?? "")}`,
+    `"effective":${canonicalEffective(rulepack.effective)}`,
+    `"inputs":${canonicalObjectSlice(rulepack.inputs, canonicalInput, false)}`,
+  ];
+  const parameters = canonicalObjectSlice(rulepack.parameters, canonicalParameter, true);
+  if (parameters) parts.push(`"parameters":${parameters}`);
+  const derived = canonicalObjectSlice(rulepack.derived, canonicalDerived, true);
+  if (derived) parts.push(`"derived":${derived}`);
+  parts.push(`"criteria":${canonicalObjectSlice(rulepack.criteria, canonicalCriterion, false)}`);
+  return `{${parts.join(",")}}`;
+}
+
+function compareRulepacks(a: BundleManifest["rulepacks"][number], b: BundleManifest["rulepacks"][number]): number {
+  const idA = a.id ?? "";
+  const idB = b.id ?? "";
+  if (idA !== idB) return idA < idB ? -1 : 1;
+  const versionA = a.version ?? "";
+  const versionB = b.version ?? "";
+  if (versionA !== versionB) return versionA < versionB ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Canonical signed payload matching tools/bundle:
+ * json.Marshal({entries, kid, public_key_pem, rulepacks}).
+ */
+export function canonicalSignedPayload(manifest: BundleManifest): string {
+  const rulepacks = [...manifest.rulepacks].sort(compareRulepacks);
+  return `{${[
+    `"entries":${canonicalEntries(manifest.entries)}`,
+    `"kid":${goJSONString(manifest.kid ?? "")}`,
+    `"public_key_pem":${goJSONString(manifest.public_key_pem ?? "")}`,
+    `"rulepacks":[${rulepacks.map((rulepack) => canonicalRulepack(rulepack)).join(",")}]`,
+  ].join(",")}}`;
 }
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -99,7 +267,13 @@ export function derSignatureToRaw(der: Uint8Array): Uint8Array {
 }
 
 async function importPublicKey(key: CryptoKey | string): Promise<CryptoKey> {
-  if (typeof key !== "string") return key;
+  if (typeof key !== "string") {
+    const algorithm = key.algorithm as EcKeyAlgorithm;
+    if (algorithm.name !== "ECDSA" || algorithm.namedCurve !== "P-256") {
+      throw new Error("verification key must use ECDSA P-256");
+    }
+    return key;
+  }
   const base64 = key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
   const der = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   return crypto.subtle.importKey(
@@ -137,10 +311,13 @@ export async function verifyBundle(
       `entries (${Object.keys(data.entries).length}) and rulepacks (${data.rulepacks.length}) diverge`,
     );
   }
-  const seenIds = new Set<string>();
+  const seenPairs = new Set<string>();
   for (const rulepack of data.rulepacks) {
-    if (seenIds.has(rulepack.id)) errors.push(`duplicate rulepack id ${rulepack.id}`);
-    seenIds.add(rulepack.id);
+    const pair = `${rulepack.id}\0${rulepack.version ?? ""}`;
+    if (seenPairs.has(pair)) {
+      errors.push(`duplicate rulepack id ${rulepack.id} version ${rulepack.version ?? ""}`);
+    }
+    seenPairs.add(pair);
   }
   for (const [path, expected] of Object.entries(data.entries)) {
     const content = files[path];
@@ -157,7 +334,7 @@ export async function verifyBundle(
     const key = await importPublicKey(publicKey);
     // WebCrypto hashes with SHA-256 itself, matching Go signing the
     // SHA-256 digest of this same canonical payload.
-    const payload = new TextEncoder().encode(canonicalEntriesPayload(data.entries));
+    const payload = new TextEncoder().encode(canonicalSignedPayload(data));
     const valid = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" },
       key,

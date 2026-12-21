@@ -74,6 +74,14 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		fmt.Fprintln(stdout, "bundle verify: OK")
 		return 0
 	}
+	if opts.KeySource != "" && opts.KID == "" {
+		return signOptions{}, fmt.Errorf("kid required: pass -kid or set %s", envBundleKID)
+	}
+	if opts.Ephemeral && opts.KID == "" {
+		opts.KID = ephemeralKID
+	}
+	return opts, nil
+}
 
 	opts, err := parseSignOptions(args, getenv)
 	if err != nil {
@@ -206,15 +214,6 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 	if err != nil {
 		return bundleManifest{}, err
 	}
-	payload, err := json.Marshal(entries)
-	if err != nil {
-		return bundleManifest{}, fmt.Errorf("marshal entries: %w", err)
-	}
-	digest := sha256.Sum256(payload)
-	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
-	if err != nil {
-		return bundleManifest{}, fmt.Errorf("sign: %w", err)
-	}
 	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		return bundleManifest{}, fmt.Errorf("marshal public key: %w", err)
@@ -224,13 +223,48 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 		return bundleManifest{}, fmt.Errorf("encode public key PEM")
 	}
 
-	return bundleManifest{
+	manifest := bundleManifest{
 		Entries:   entries,
 		Rulepacks: rulepacks,
-		Signature: hex.EncodeToString(sig),
 		PublicKey: string(pubPEM),
 		KID:       opts.KID,
-	}, nil
+	}
+	payload, err := canonicalSignedPayload(&manifest)
+	if err != nil {
+		return bundleManifest{}, err
+	}
+	digest := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		return bundleManifest{}, fmt.Errorf("sign: %w", err)
+	}
+	manifest.Signature = hex.EncodeToString(sig)
+	return manifest, nil
+}
+
+// signedManifestContent is the canonical payload bound by the ECDSA signature.
+// Field order is part of the encoding and must stay aligned with the web verifier:
+// entries, kid, public_key_pem, rulepacks. encoding/json sorts the entries map keys.
+type signedManifestContent struct {
+	Entries   map[string]string `json:"entries"`
+	KID       string            `json:"kid"`
+	PublicKey string            `json:"public_key_pem"`
+	Rulepacks []engine.Rulepack `json:"rulepacks"`
+}
+
+func canonicalSignedPayload(m *bundleManifest) ([]byte, error) {
+	rulepacks := append([]engine.Rulepack(nil), m.Rulepacks...)
+	sortRulepacks(rulepacks)
+	payload, err := json.Marshal(signedManifestContent{
+		Entries:   m.Entries,
+		KID:       m.KID,
+		PublicKey: m.PublicKey,
+		Rulepacks: rulepacks,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal signed manifest content: %w", err)
+	}
+	return payload, nil
 }
 
 func signingKey(opts signOptions) (*ecdsa.PrivateKey, error) {
@@ -254,7 +288,10 @@ func loadSigningKey(source string) (*ecdsa.PrivateKey, error) {
 		return nil, fmt.Errorf("invalid PEM private key")
 	}
 	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return requireP256(key)
+		if err := requireP256(key.Curve); err != nil {
+			return nil, err
+		}
+		return key, nil
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -264,14 +301,17 @@ func loadSigningKey(source string) (*ecdsa.PrivateKey, error) {
 	if !ok {
 		return nil, fmt.Errorf("private key is not ECDSA")
 	}
-	return requireP256(key)
-}
-
-func requireP256(key *ecdsa.PrivateKey) (*ecdsa.PrivateKey, error) {
-	if key.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("signing key must use ECDSA P-256")
+	if err := requireP256(key.Curve); err != nil {
+		return nil, err
 	}
 	return key, nil
+}
+
+func requireP256(curve elliptic.Curve) error {
+	if curve != elliptic.P256() {
+		return fmt.Errorf("key must use ECDSA P-256")
+	}
+	return nil
 }
 
 func readKeyMaterial(source string) ([]byte, error) {
@@ -343,12 +383,15 @@ func verifyBundle(manifestPath, pubKeyPath string) error {
 	if !ok {
 		return fmt.Errorf("not an ECDSA public key")
 	}
+	if err := requireP256(pub.Curve); err != nil {
+		return err
+	}
 	if err := checkManifestConsistency(&m, filepath.Dir(manifestPath)); err != nil {
 		return err
 	}
-	payload, err := json.Marshal(m.Entries)
+	payload, err := canonicalSignedPayload(&m)
 	if err != nil {
-		return fmt.Errorf("marshal entries: %w", err)
+		return err
 	}
 	digest := sha256.Sum256(payload)
 	sig, err := hex.DecodeString(m.Signature)
@@ -379,10 +422,11 @@ func checkManifestConsistency(m *bundleManifest, manifestDir string) error {
 		if rp.ID == "" {
 			return fmt.Errorf("rulepack with empty id in bundle manifest")
 		}
-		if seen[rp.ID] {
-			return fmt.Errorf("duplicate rulepack id %q in bundle manifest", rp.ID)
+		pair := rp.ID + "\x00" + rp.Version
+		if seen[pair] {
+			return fmt.Errorf("duplicate rulepack id %q version %q in bundle manifest", rp.ID, rp.Version)
 		}
-		seen[rp.ID] = true
+		seen[pair] = true
 	}
 	paths := make([]string, 0, len(m.Entries))
 	for path := range m.Entries {
@@ -405,6 +449,93 @@ func checkManifestConsistency(m *bundleManifest, manifestDir string) error {
 		if actual := hex.EncodeToString(sum[:]); actual != expected {
 			return fmt.Errorf("entry %s: digest mismatch (manifest %s, disk %s)", entry, expected, actual)
 		}
+	}
+	return nil
+}
+
+func readManifestEntry(entry, manifestDir string) ([]byte, error) {
+	if err := validateEntryPath(entry); err != nil {
+		return nil, fmt.Errorf("entry %s: %w", entry, err)
+	}
+	roots := []string{"."}
+	if manifestDir != "" && manifestDir != "." {
+		roots = append(roots, manifestDir)
+	}
+	var lastErr error
+	for _, root := range roots {
+		resolved, err := resolveContained(root, entry)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		raw, err := os.ReadFile(resolved)
+		if err == nil {
+			return raw, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("file not found")
+	}
+	return nil, fmt.Errorf("entry %s: cannot read file on disk: %w", entry, lastErr)
+}
+
+func validateEntryPath(entry string) error {
+	if strings.TrimSpace(entry) == "" {
+		return fmt.Errorf("path is empty")
+	}
+	if filepath.IsAbs(entry) || path.IsAbs(entry) || strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, `\`) {
+		return fmt.Errorf("absolute paths are not allowed")
+	}
+	if len(entry) >= 2 && entry[1] == ':' {
+		return fmt.Errorf("absolute paths are not allowed")
+	}
+	normalized := strings.ReplaceAll(entry, `\`, "/")
+	for _, part := range strings.Split(normalized, "/") {
+		if part == ".." {
+			return fmt.Errorf("path traversal is not allowed")
+		}
+	}
+	cleaned := path.Clean(normalized)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return fmt.Errorf("path traversal is not allowed")
+	}
+	return nil
+}
+
+func resolveContained(root, entry string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	joined := filepath.Join(absRoot, filepath.FromSlash(entry))
+	absJoined, err := filepath.Abs(joined)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureInside(absRoot, absJoined, entry); err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(absJoined); err == nil {
+		rootResolved, rootErr := filepath.EvalSymlinks(absRoot)
+		if rootErr != nil {
+			rootResolved = absRoot
+		}
+		if err := ensureInside(rootResolved, resolved, entry); err != nil {
+			return "", err
+		}
+		return resolved, nil
+	}
+	return absJoined, nil
+}
+
+func ensureInside(root, candidate, entry string) error {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return fmt.Errorf("path escapes bundle root")
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("entry %s: path escapes bundle root", entry)
 	}
 	return nil
 }

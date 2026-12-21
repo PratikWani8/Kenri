@@ -46,6 +46,20 @@ test('vault save, unlock and clear code contains no network calls', () => {
 });
 
 
+test('life-event screener keeps answers in-tab and does not persist or post them', () => {
+  const ui = fs.readFileSync('apps/web/src/app/life-event-screener.tsx', 'utf8');
+  const lib = fs.readFileSync('apps/web/src/lib/life-event-screener.ts', 'utf8');
+  assert.match(ui, /event\.preventDefault\(\)/);
+  assert.match(ui, /screenProgramsLocally/);
+  assert.match(ui, /screenWithWasm/);
+  assert.doesNotMatch(ui, /indexedDB|localStorage|sessionStorage|sendBeacon/);
+  const submitHandler = ui.slice(ui.indexOf('function submit'), ui.indexOf('function clearProfile'));
+  assert.match(submitHandler, /event\.preventDefault\(\)/);
+  assert.match(submitHandler, /screenProgramsLocally/);
+  assert.doesNotMatch(submitHandler, /\bfetch\s*\(/);
+  assert.doesNotMatch(lib, /\bfetch\s*\(/);
+});
+
 test('eligibility receipt UI makes no network requests and signs only decision metadata', () => {
   const ui = fs.readFileSync('apps/web/src/app/programs/detail/eligibility-receipt-panel.tsx', 'utf8');
   const consent = fs.readFileSync('packages/consent/receipts.mjs', 'utf8');

@@ -36,20 +36,26 @@ func writeBundle(t *testing.T) (string, string, bundleManifest, func(*bundleMani
 		sum := sha256.Sum256([]byte(content))
 		entries[name] = hex.EncodeToString(sum[:])
 	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
 	m := bundleManifest{
 		Entries: entries,
 		Rulepacks: []engine.Rulepack{
 			{ID: "in.example", Version: "0.1.0"},
 			{ID: "uk.example", Version: "0.1.0"},
 		},
-		KID: "test-kid",
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+		PublicKey: string(pubPEM),
+		KID:       "test-kid",
 	}
 	sign := func(m *bundleManifest) {
-		payload, err := json.Marshal(m.Entries)
+		payload, err := canonicalSignedPayload(m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,12 +78,8 @@ func writeBundle(t *testing.T) (string, string, bundleManifest, func(*bundleMani
 		}
 	}
 	writeManifest(m)
-	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pubPath := filepath.Join(dir, "pub.pem")
-	if err := os.WriteFile(pubPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}), 0o600); err != nil {
+	if err := os.WriteFile(pubPath, pubPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	resign := func(m *bundleManifest) { sign(m); writeManifest(*m) }
@@ -114,6 +116,165 @@ func TestVerifyBundleRejectsDivergence(t *testing.T) {
 	err := verifyBundle(manifest, pub)
 	if err == nil || !strings.Contains(err.Error(), "diverge") {
 		t.Fatalf("expected divergence error, got %v", err)
+	}
+}
+
+func TestVerifyBundleRejectsTamperedRulepacks(t *testing.T) {
+	manifest, pub, m, _ := writeBundle(t)
+	m.Rulepacks[0].Version = "9.9.9"
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = verifyBundle(manifest, pub)
+	if err == nil || !strings.Contains(err.Error(), "signature verification failed") {
+		t.Fatalf("expected signature failure after rulepack tamper, got %v", err)
+	}
+}
+
+func TestVerifyBundleRejectsTamperedKID(t *testing.T) {
+	manifest, pub, m, _ := writeBundle(t)
+	m.KID = "attacker-kid"
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = verifyBundle(manifest, pub)
+	if err == nil || !strings.Contains(err.Error(), "signature verification failed") {
+		t.Fatalf("expected signature failure after kid tamper, got %v", err)
+	}
+}
+
+func TestVerifyBundleRejectsTamperedPublicKey(t *testing.T) {
+	manifest, pub, m, _ := writeBundle(t)
+	m.PublicKey = "-----BEGIN PUBLIC KEY-----\nattacker\n-----END PUBLIC KEY-----\n"
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = verifyBundle(manifest, pub)
+	if err == nil || !strings.Contains(err.Error(), "signature verification failed") {
+		t.Fatalf("expected signature failure after public_key tamper, got %v", err)
+	}
+}
+
+func TestVerifyBundleRejectsNonP256Key(t *testing.T) {
+	manifest, _, _, _ := writeBundle(t)
+	dir := filepath.Dir(manifest)
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&p384.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPath := filepath.Join(dir, "p384.pem")
+	if err := os.WriteFile(pubPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = verifyBundle(manifest, pubPath)
+	if err == nil || !strings.Contains(err.Error(), "P-256") {
+		t.Fatalf("expected P-256 rejection, got %v", err)
+	}
+}
+
+func TestVerifyBundleRejectsDuplicateIDVersion(t *testing.T) {
+	manifest, pub, m, resign := writeBundle(t)
+	m.Rulepacks[1] = engine.Rulepack{ID: m.Rulepacks[0].ID, Version: m.Rulepacks[0].Version}
+	resign(&m)
+	err := verifyBundle(manifest, pub)
+	if err == nil || !strings.Contains(err.Error(), "duplicate rulepack") {
+		t.Fatalf("expected duplicate (id, version) rejection, got %v", err)
+	}
+}
+
+func TestVerifyBundleAcceptsMultiVersionSameID(t *testing.T) {
+	dir := t.TempDir()
+	entries := map[string]string{}
+	for name, content := range map[string]string{
+		"v1.yaml": "id: in.example\nversion: 0.1.0\n",
+		"v2.yaml": "id: in.example\nversion: 0.2.0\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(content))
+		entries[name] = hex.EncodeToString(sum[:])
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	m := bundleManifest{
+		Entries: entries,
+		Rulepacks: []engine.Rulepack{
+			{ID: "in.example", Version: "0.2.0"},
+			{ID: "in.example", Version: "0.1.0"},
+		},
+		PublicKey: string(pubPEM),
+		KID:       "test-kid",
+	}
+	payload, err := canonicalSignedPayload(&m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Signature = hex.EncodeToString(sig)
+	manifestPath := filepath.Join(dir, "bundle.json")
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pubPath := filepath.Join(dir, "pub.pem")
+	if err := os.WriteFile(pubPath, pubPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBundle(manifestPath, pubPath); err != nil {
+		t.Fatalf("multi-version bundle rejected: %v", err)
+	}
+}
+
+func TestCanonicalSignedPayloadBindsEntriesRulepacksKIDAndPublicKey(t *testing.T) {
+	_, _, m, _ := writeBundle(t)
+	payload, err := canonicalSignedPayload(&m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, want := range []string{`"entries":`, `"kid":"test-kid"`, `"public_key_pem":`, `"rulepacks":`, `"id":"in.example"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("signed payload missing %s: %s", want, text)
+		}
+	}
+	entriesOnly, err := json.Marshal(m.Entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) == string(entriesOnly) {
+		t.Fatal("signed payload still covers entries only")
 	}
 }
 

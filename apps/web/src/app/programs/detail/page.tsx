@@ -40,7 +40,7 @@ export default function ProgramDetailPage() {
         if (
           returnUrl.origin === window.location.origin &&
           returnUrl.pathname === "/" &&
-          returnUrl.hash === "#browse"
+          (returnUrl.hash === "#browse" || returnUrl.hash === "#screen")
         ) {
           setReturnHref(
             `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`
