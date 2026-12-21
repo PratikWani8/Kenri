@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -348,7 +349,7 @@ func TestIsBlockedIPBlocksReservedAndAllowsPublic(t *testing.T) {
 func TestFetcherCachesAreBounded(t *testing.T) {
 	f := NewFetcher([]string{"example.gov.in"})
 	for i := 0; i < MaxValidatorsCacheSize+25; i++ {
-		f.SeedValidators("https://example.gov.in/"+string(rune('a'+(i%26)))+strings.Repeat("x", i%50), "etag", "", "digest")
+		f.SeedValidators("https://example.gov.in/"+strconv.Itoa(i), "etag", "", "digest")
 	}
 	if len(f.validators) > MaxValidatorsCacheSize {
 		t.Fatalf("validators cache exceeded max size: %d > %d", len(f.validators), MaxValidatorsCacheSize)
