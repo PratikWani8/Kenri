@@ -15,7 +15,7 @@ import {
 
 import { CategoryIcon, Icon } from "../../ui-icon";
 import { useI18n } from "../../locale-provider";
-import { classifyFreshness } from "../../../lib/freshness";
+import { classifyFreshness, resolveReviewDate } from "../../../lib/freshness";
 import { EligibilityCheck } from "./eligibility-check";
 
 export default function ProgramDetailPage() {
@@ -104,12 +104,7 @@ export default function ProgramDetailPage() {
   }
 
   const check = toCheckFromLive(program);
-  const reviewBy =
-    program.review_by ??
-    ((program.rulepack_spec as { provenance?: { review_by?: string }; review_by?: string } | undefined)?.provenance?.review_by) ??
-    ((program.rulepack_spec as { review_by?: string } | undefined)?.review_by) ??
-    null;
-  const freshness = classifyFreshness(reviewBy);
+  const freshness = classifyFreshness(resolveReviewDate(program));
 
   const rawCriteria = (
     program.rulepack_spec as { criteria?: unknown } | undefined
