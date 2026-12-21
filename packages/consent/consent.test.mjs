@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptVault, decryptVault } from './vault.mjs';
+import {
+  encryptVault,
+  decryptVault,
+  deriveVaultKeyFromPRF,
+  encryptVaultWithPRF,
+  decryptVaultWithPRF,
+  encryptVaultDualSlot,
+  decryptVaultDualSlotWithPassphrase,
+  decryptVaultDualSlotWithPRF,
+  VAULT_VERSION_AAD,
+  VAULT_VERSION_DUAL,
+  MIN_PBKDF2_ITERATIONS,
+} from './vault.mjs';
 import { generateReceiptKeyPair, signReceipt, verifyReceipt } from './receipts.mjs';
 import { looksLikeNationalId } from './guard.mjs';
 import { MockClaimProvider, computeDecisionAssurance } from './claims.mjs';
@@ -258,4 +270,56 @@ test('national identifier guard ignores 9-digit numbers SSA never issues', () =>
     assert.equal(looksLikeNationalId(s), null, s);
   }
   assert.equal(looksLikeNationalId('123456789'), 'US_SSN');
+});
+
+test('vault v2 binds AAD metadata and rejects tampering', async () => {
+  const profile = { dob: '2007-01-01', income: 12345 };
+  const env = await encryptVault('strong-passphrase', profile, MIN_PBKDF2_ITERATIONS);
+  assert.equal(env.version, VAULT_VERSION_AAD);
+  assert.deepEqual(await decryptVault('strong-passphrase', env), profile);
+
+  await assert.rejects(() => decryptVault('strong-passphrase', { ...env, version: 99 }), /Unsupported vault envelope version/);
+  await assert.rejects(() => decryptVault('strong-passphrase', { ...env, kdf: 'OTHER-KDF' }), /Unsupported vault KDF/);
+  await assert.rejects(() => decryptVault('strong-passphrase', { ...env, iterations: MIN_PBKDF2_ITERATIONS + 1 }));
+  const otherSalt = btoa(String.fromCharCode(...new Uint8Array(16).fill(9)));
+  await assert.rejects(() => decryptVault('strong-passphrase', { ...env, salt: otherSalt }));
+});
+
+test('WebAuthn PRF helpers validate 32-byte output and roundtrip cleanly', async () => {
+  const prf = new Uint8Array(32).fill(7);
+  const wrongPrf = new Uint8Array(32).fill(8);
+  const salt = new Uint8Array(16).fill(3);
+
+  await assert.rejects(() => deriveVaultKeyFromPRF(new Uint8Array(16), salt), /expected 32 bytes/);
+  await assert.rejects(() => deriveVaultKeyFromPRF(null, salt), /Missing or invalid/);
+  await assert.rejects(() => deriveVaultKeyFromPRF(prf, new Uint8Array(8)), /expected 16 bytes/);
+
+  const profile = { enrolled: true };
+  const env = await encryptVaultWithPRF(prf, profile);
+  assert.equal(env.version, VAULT_VERSION_AAD);
+  assert.equal(env.kdf, 'HKDF-SHA256-PRF');
+  assert.deepEqual(await decryptVaultWithPRF(prf, env), profile);
+  await assert.rejects(() => decryptVaultWithPRF(wrongPrf, env));
+});
+
+test('dual-slot vault protects one DEK with independent passphrase and PRF slots', async () => {
+  const prf = new Uint8Array(32).fill(5);
+  const profile = { dob: '2006-05-04', enrolled: true };
+  const env = await encryptVaultDualSlot(profile, {
+    passphrase: 'correct-horse-battery-staple',
+    prfOutputBytes: prf,
+  });
+  assert.equal(env.version, VAULT_VERSION_DUAL);
+  assert.deepEqual(await decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', env), profile);
+  assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, env), profile);
+
+  // Corrupting the PRF slot must not break passphrase unlock.
+  const corruptPrf = { ...env, slots: { ...env.slots, prf: { ...env.slots.prf, wrapped_dek: btoa('bad') } } };
+  assert.deepEqual(await decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', corruptPrf), profile);
+  await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, corruptPrf));
+
+  // Corrupting the passphrase slot must not break PRF unlock.
+  const corruptPass = { ...env, slots: { ...env.slots, passphrase: { ...env.slots.passphrase, wrapped_dek: btoa('bad') } } };
+  assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, corruptPass), profile);
+  await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', corruptPass));
 });
