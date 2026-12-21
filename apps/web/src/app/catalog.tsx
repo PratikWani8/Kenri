@@ -16,6 +16,7 @@ import {
 } from "../lib/cloud-programs";
 import { CategoryIcon, Icon } from "./ui-icon";
 import { useI18n } from "./locale-provider";
+import { classifyFreshness } from "../lib/freshness";
 import { groupRegions } from "../lib/region-search";
 
 const popular = ["Income & savings", "Health", "Housing", "Education", "Families"];
@@ -382,12 +383,21 @@ setFacets(page.facets);
                   : qs
                     ? Object.keys(qs).length
                     : 0;
+                const reviewBy =
+                  program.review_by ??
+                  ((program.rulepack_spec as { provenance?: { review_by?: string }; review_by?: string } | undefined)?.provenance?.review_by) ??
+                  ((program.rulepack_spec as { review_by?: string } | undefined)?.review_by) ??
+                  null;
+                const freshness = classifyFreshness(reviewBy);
                 return (
                   <li className="panel program-card" key={program.id}>
                     <div className="card-top">
                       <CategoryIcon category={category || program.category} />
                       <span className={program.hasCheck ? "tag check-tag" : "tag"}>
                         {program.hasCheck ? `Private check · ${questionCount}q` : t("catalog.guidance_badge")}
+                      </span>
+                      <span className="tag" data-freshness={freshness.status}>
+                        {freshness.label}
                       </span>
                     </div>
                     <p className="card-meta">{program.region} <span aria-hidden="true">·</span> {program.category}</p>
