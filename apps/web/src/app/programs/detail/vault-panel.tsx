@@ -1,8 +1,23 @@
 "use client";
 
-import { useState, type RefObject } from "react";
-import { decryptVault, encryptVault, type VaultEnvelope } from "../../../../../../packages/consent/vault.mjs";
-import { clearVault, loadVaultEnvelope, saveVaultEnvelope } from "../../../lib/vault-idb";
+import { useCallback, useEffect, useState, type RefObject } from "react";
+import {
+  VAULT_VERSION_DUAL,
+  decryptVault,
+  decryptVaultDualSlotWithPassphrase,
+  decryptVaultDualSlotWithPRF,
+  decryptVaultWithPRF,
+  encryptVault,
+  type DualSlotVaultEnvelope,
+  type VaultEnvelope,
+} from "../../../../../../packages/consent/vault.mjs";
+import {
+  clearVault,
+  deleteVaultEnvelope,
+  listVaultKeys,
+  loadVaultEnvelope,
+  saveVaultEnvelope,
+} from "../../../lib/vault-idb";
 
 type Props = {
   formRef: RefObject<HTMLFormElement | null>;
@@ -12,13 +27,57 @@ type Props = {
   onRestore: (count: number) => void;
 };
 
+type AnyVaultEnvelope = VaultEnvelope | DualSlotVaultEnvelope;
+
+const PRF_SALT = new TextEncoder().encode("kenri-webauthn-prf-salt-v1");
+
+async function requestPasskeyPRF(): Promise<Uint8Array> {
+  if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials?.get) {
+    throw new Error("Passkeys are not supported in this browser.");
+  }
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      userVerification: "required",
+      extensions: {
+        prf: {
+          eval: {
+            first: PRF_SALT,
+          },
+        },
+      },
+    } as PublicKeyCredentialRequestOptions,
+  }) as PublicKeyCredential | null;
+
+  const prfResults = (assertion?.getClientExtensionResults?.() as { prf?: { results?: { first?: ArrayBuffer } } } | undefined)?.prf?.results;
+  if (!prfResults?.first || prfResults.first.byteLength !== 32) {
+    throw new Error("This passkey did not return a 32-byte PRF secret.");
+  }
+  return new Uint8Array(prfResults.first);
+}
+
 export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Props) {
   const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [savedKeys, setSavedKeys] = useState<string[]>([]);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   // Answers are stored per checker: the same input name can mean a different limit elsewhere.
   const key = `answers:${checkId}`;
+
+  const refreshKeys = useCallback(async () => {
+    try {
+      setSavedKeys((await listVaultKeys()).sort());
+    } catch {
+      setSavedKeys([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshKeys();
+  }, [refreshKeys]);
 
   async function attempt(action: () => Promise<string>, failure: string) {
     setBusy(true);
@@ -30,6 +89,26 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
     } finally {
       setBusy(false);
     }
+  }
+
+  function restoreAnswersToForm(answers: Record<string, unknown>): number {
+    const form = formRef.current;
+    if (!form) throw new Error("No form");
+    // A question ID such as "reset" or "elements" would shadow these form members.
+    HTMLFormElement.prototype.reset.call(form);
+    const controls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements")!.get!.call(form) as HTMLFormControlsCollection;
+    let count = 0;
+    for (const id of inputIds) {
+      const value = answers[id];
+      const field = controls.namedItem(id);
+      if (typeof value !== "string") continue;
+      if (field instanceof RadioNodeList || field instanceof HTMLInputElement) {
+        field.value = value;
+        count += 1;
+      }
+    }
+    onRestore(count);
+    return count;
   }
 
   function save() {
@@ -45,34 +124,48 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
       if (!Object.keys(answers).length) return "Answer at least one question first.";
       await saveVaultEnvelope(key, await encryptVault(passphrase, answers));
       setPassphrase("");
+      await refreshKeys();
       return "Answers saved, encrypted, on this device.";
     }, "Your answers could not be saved.");
   }
 
   function unlock() {
     void attempt(async () => {
-      const envelope = await loadVaultEnvelope<VaultEnvelope>(key);
+      const envelope = await loadVaultEnvelope<AnyVaultEnvelope>(key);
       if (!envelope) return "No saved answers for this check.";
-      const answers = (await decryptVault(passphrase, envelope)) as Record<string, unknown>;
-      const form = formRef.current;
-      if (!form) throw new Error("No form");
-      // A question ID such as "reset" or "elements" would shadow these form members.
-      HTMLFormElement.prototype.reset.call(form);
-      const controls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements")!.get!.call(form) as HTMLFormControlsCollection;
-      let count = 0;
-      for (const id of inputIds) {
-        const value = answers[id];
-        const field = controls.namedItem(id);
-        if (typeof value !== "string") continue;
-        if (field instanceof RadioNodeList || field instanceof HTMLInputElement) {
-          field.value = value;
-          count += 1;
-        }
-      }
-      onRestore(count);
+      const answers = (
+        envelope.version === VAULT_VERSION_DUAL
+          ? await decryptVaultDualSlotWithPassphrase(passphrase, envelope as DualSlotVaultEnvelope)
+          : await decryptVault(passphrase, envelope as VaultEnvelope)
+      ) as Record<string, unknown>;
+      restoreAnswersToForm(answers);
       setPassphrase("");
       return "Saved answers filled in.";
     }, "Could not unlock. Check your passphrase and try again.");
+  }
+
+  function unlockWithPasskey() {
+    void attempt(async () => {
+      const envelope = await loadVaultEnvelope<AnyVaultEnvelope>(key);
+      if (!envelope) return "No saved answers for this check.";
+      const prfBytes = await requestPasskeyPRF();
+      const answers = (
+        envelope.version === VAULT_VERSION_DUAL
+          ? await decryptVaultDualSlotWithPRF(prfBytes, envelope as DualSlotVaultEnvelope)
+          : await decryptVaultWithPRF(prfBytes, envelope as VaultEnvelope)
+      ) as Record<string, unknown>;
+      restoreAnswersToForm(answers);
+      return "Saved answers unlocked with passkey.";
+    }, "Passkey unlock is unavailable or failed for this check.");
+  }
+
+  function deleteOne(entryKey: string) {
+    setConfirmDeleteKey(null);
+    void attempt(async () => {
+      await deleteVaultEnvelope(entryKey);
+      await refreshKeys();
+      return "Saved entry deleted from this device.";
+    }, "Could not delete the saved entry.");
   }
 
   function clear() {
@@ -80,6 +173,7 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
     void attempt(async () => {
       await clearVault();
       setPassphrase("");
+      setSavedKeys([]);
       return "Local vault cleared.";
     }, "The vault could not be cleared.");
   }
@@ -95,6 +189,7 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
       <div className="actions">
         <button type="button" className="secondary" disabled={busy || !ready || passphrase.length < 8} onClick={save}>Save answers</button>
         <button type="button" className="secondary" disabled={busy || !ready || !passphrase} onClick={unlock}>Unlock saved answers</button>
+        <button type="button" className="secondary" disabled={busy || !ready} onClick={unlockWithPasskey}>Unlock with passkey</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(true)}>Clear local vault</button>
       </div>
       {confirming && (
@@ -102,6 +197,34 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
           <p>Delete saved answers for all checks on this device?</p>
           <button type="button" className="secondary" disabled={busy} onClick={clear}>Yes, delete</button>
           <button type="button" className="secondary" onClick={() => setConfirming(false)}>Cancel</button>
+        </div>
+      )}
+      {savedKeys.length > 0 && (
+        <div className="workspace-actions">
+          <h3>Saved checks on this device</h3>
+          <ul>
+            {savedKeys.map((entryKey) => (
+              <li key={entryKey}>
+                <span>{entryKey.replace(/^answers:/, "")}</span>{" "}
+                {confirmDeleteKey === entryKey ? (
+                  <>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => deleteOne(entryKey)}>Confirm delete</button>
+                    <button type="button" className="secondary" onClick={() => setConfirmDeleteKey(null)}>Cancel</button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    aria-label={`Delete saved answers for ${entryKey.replace(/^answers:/, "")}`}
+                    onClick={() => setConfirmDeleteKey(entryKey)}
+                  >
+                    Delete
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <p role="status">{message}</p>
