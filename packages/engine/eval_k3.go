@@ -290,6 +290,23 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			return k3Val{}, fmt.Errorf("right side of 'in' must be a list")
 		}
 		for _, it := range items {
+			if am, aok := lv.val.(Money); aok {
+				bm, bok := it.(Money)
+				if !bok {
+					return k3Val{}, fmt.Errorf("cannot compare money with non-money using in")
+				}
+				cmp, err := CompareMoney(am, bm)
+				if err != nil {
+					return k3Val{}, err
+				}
+				if cmp == 0 {
+					return knownVal(true, lv.deps, rv.deps), nil
+				}
+				continue
+			}
+			if _, bok := it.(Money); bok {
+				return k3Val{}, fmt.Errorf("cannot compare non-money with money using in")
+			}
 			if cmp, ok := compareValues(lv.val, it); ok && cmp == 0 {
 				return knownVal(true, lv.deps, rv.deps), nil
 			}
