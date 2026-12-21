@@ -89,6 +89,6 @@ jobs:
             fi
             exit "$exit_code"
           fi
-          if [ -n "$existing" ]; then
+          if [ -n "$existing" ] && [ -n "$MONITOR_ALLOWED_HOSTS" ]; then
             gh issue close "$existing" --comment "All tracked freshness alerts have resolved."
           fi
