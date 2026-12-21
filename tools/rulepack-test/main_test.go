@@ -145,6 +145,16 @@ func TestSurvivingMutantsKilledByBoundaryTest(t *testing.T) {
 	if stats.killed+len(stats.survived) != stats.total {
 		t.Fatalf("inconsistent stats: total=%d killed=%d survived=%d", stats.total, stats.killed, len(stats.survived))
 	}
+	foundParamSurv := false
+	for _, s := range stats.survived {
+		if strings.Contains(s, "100") && strings.Contains(s, "101") {
+			foundParamSurv = true
+			break
+		}
+	}
+	if !foundParamSurv {
+		t.Fatalf("expected 100 -> 101 parameter mutant to survive, got %v", stats.survived)
+	}
 	// Original value, criterion operator, and effective.from must all be restored.
 	if got := doc.Rulepack.Parameters[0].Values[0].Value; got != int64(100) {
 		t.Fatalf("param not restored: %v", got)
@@ -178,6 +188,13 @@ func TestOperatorMutantsCoversPairsAndSkipsStrings(t *testing.T) {
 	}
 	if muts := operatorMutants(`label == "a < b"`); len(muts) != 1 || muts[0].from != "==" {
 		t.Fatalf("string literal operator must not be mutated: %+v", muts)
+	}
+	// The engine tokenizer does not treat backslash as an escape inside strings.
+	for _, expr := range []string{`path == "C:\" && a < b`, `path == 'C:\' && a < b`} {
+		muts := operatorMutants(expr)
+		if len(muts) != 2 || muts[0].from != "==" || muts[1].from != "<" {
+			t.Fatalf("%q: trailing backslash must not keep string open, got %+v", expr, muts)
+		}
 	}
 }
 
