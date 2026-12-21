@@ -144,12 +144,14 @@ func evictOldest[V any](cache map[string]V, maxSize int) {
 		return
 	}
 	var victim string
+	hasVictim := false
 	for k := range cache {
-		if victim == "" || k < victim {
+		if !hasVictim || k < victim {
 			victim = k
+			hasVictim = true
 		}
 	}
-	if victim != "" {
+	if hasVictim {
 		delete(cache, victim)
 	}
 }
