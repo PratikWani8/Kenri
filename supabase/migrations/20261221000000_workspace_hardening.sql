@@ -475,48 +475,17 @@ begin
   return member;
 end $$;
 
-create or replace function public.workspace_save(
-  proposal uuid, expected_version integer, title_input text, region_input text,
-  category_input text, authority_input text, description_input text, source_input text, evidence_input text
-) returns public.workspace_proposals
-language plpgsql security definer set search_path = ''
-as $$
-declare
-  actor uuid := (select auth.uid());
-  actor_role text;
-  normalized_source text := regexp_replace(btrim(source_input), '^([^?#]*?)/+([?#].*)?$', '\1\2');
-  item public.workspace_proposals;
-begin
-  select case role when 'master_admin' then 'admin' when 'user' then null else role end
-    into actor_role from public.workspace_members where id = actor for share;
-  if actor_role is null then raise exception 'Join the workspace first'; end if;
-
-  if proposal is null then
-    insert into public.workspace_proposals (author_id, title, region, category, authority, description, source, evidence)
-    values (actor, btrim(title_input), btrim(region_input), btrim(category_input), btrim(authority_input),
-      btrim(description_input), normalized_source, btrim(evidence_input))
-    returning * into item;
-  else
-    update public.workspace_proposals
-      set title = btrim(title_input), region = btrim(region_input), category = btrim(category_input),
-          authority = btrim(authority_input), description = btrim(description_input), source = normalized_source,
-          evidence = btrim(evidence_input), version = version + 1, updated_at = now()
-      where id = proposal and author_id = actor and status in ('draft', 'changes_requested')
-        and version = expected_version
-      returning * into item;
-    if not found then raise exception 'This proposal cannot be edited or its version has changed'; end if;
-  end if;
-  return item;
-end $$;
+-- public.workspace_save is already hardened (including master_admin mapping and
+-- trailing-slash normalization) by the 10-arg overload in
+-- 20261214000000_workspace_live_revisions.sql. Do not recreate the dropped 9-arg
+-- overload here, or 9-arg callers such as workspace_claim_import become ambiguous.
 
 revoke execute on function public.workspace_join() from public, anon, authenticated;
 revoke execute on function public.workspace_start_contributing() from public, anon, authenticated;
 revoke execute on function public.workspace_update_profile(text) from public, anon, authenticated;
-revoke execute on function public.workspace_save(uuid, integer, text, text, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.workspace_join() to authenticated;
 grant execute on function public.workspace_start_contributing() to authenticated;
 grant execute on function public.workspace_update_profile(text) to authenticated;
-grant execute on function public.workspace_save(uuid, integer, text, text, text, text, text, text, text) to authenticated;
 
 -- 5. Treat a partial pagination cursor as no cursor instead of returning an empty page.
 create or replace function public.search_live_programs(

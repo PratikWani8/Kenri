@@ -1,4 +1,4 @@
--- Assertions for the legacy-data remediation in 20261209000000_workspace_hardening.sql.
+-- Assertions for the legacy-data remediation in 20261221000000_workspace_hardening.sql.
 -- Authored values must be archived, repaired rows must satisfy the constraints, and valid
 -- rows must remain untouched.
 do $$

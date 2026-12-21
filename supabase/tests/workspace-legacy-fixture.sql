@@ -1,4 +1,4 @@
--- Legacy rows accepted by earlier RPCs before 20261209000000_workspace_hardening.sql.
+-- Legacy rows accepted by earlier RPCs before 20261221000000_workspace_hardening.sql.
 -- Run after migrations up to 20261208000000 and before the hardening migration.
 insert into auth.users (id)
 values ('aaaaaaaa-0000-4000-8000-000000000001');
