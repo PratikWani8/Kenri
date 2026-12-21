@@ -264,10 +264,6 @@ func operatorMutants(expr string) []opMutant {
 	for i := 0; i < len(expr); i++ {
 		ch := expr[i]
 		if quote != 0 {
-			if ch == '\\' && i+1 < len(expr) {
-				i++
-				continue
-			}
 			if ch == quote {
 				quote = 0
 			}
