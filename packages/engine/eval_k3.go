@@ -265,32 +265,48 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			return knownVal(li/ri, lv.deps, rv.deps), nil
 		}
 	case "==", "!=", "<", "<=", ">", ">=":
+		if am, aok := lv.val.(Money); aok {
+			bm, bok := rv.val.(Money)
+			if !bok {
+				return k3Val{}, fmt.Errorf("cannot compare money with non-money using %s", n.op)
+			}
+			cmp, err := CompareMoney(am, bm)
+			if err != nil {
+				return k3Val{}, err
+			}
+			return knownVal(evalComparisonOp(n.op, cmp), lv.deps, rv.deps), nil
+		}
+		if _, bok := rv.val.(Money); bok {
+			return k3Val{}, fmt.Errorf("cannot compare non-money with money using %s", n.op)
+		}
 		cmp, ok := compareValues(lv.val, rv.val)
 		if !ok {
 			return k3Val{}, fmt.Errorf("cannot compare values with %s", n.op)
 		}
-		var res bool
-		switch n.op {
-		case "==":
-			res = cmp == 0
-		case "!=":
-			res = cmp != 0
-		case "<":
-			res = cmp < 0
-		case "<=":
-			res = cmp <= 0
-		case ">":
-			res = cmp > 0
-		case ">=":
-			res = cmp >= 0
-		}
-		return knownVal(res, lv.deps, rv.deps), nil
+		return knownVal(evalComparisonOp(n.op, cmp), lv.deps, rv.deps), nil
 	case "in":
 		items, ok := rv.val.([]any)
 		if !ok {
 			return k3Val{}, fmt.Errorf("right side of 'in' must be a list")
 		}
 		for _, it := range items {
+			if am, aok := lv.val.(Money); aok {
+				bm, bok := it.(Money)
+				if !bok {
+					return k3Val{}, fmt.Errorf("cannot compare money with non-money using in")
+				}
+				cmp, err := CompareMoney(am, bm)
+				if err != nil {
+					return k3Val{}, err
+				}
+				if cmp == 0 {
+					return knownVal(true, lv.deps, rv.deps), nil
+				}
+				continue
+			}
+			if _, bok := it.(Money); bok {
+				return k3Val{}, fmt.Errorf("cannot compare non-money with money using in")
+			}
 			if cmp, ok := compareValues(lv.val, it); ok && cmp == 0 {
 				return knownVal(true, lv.deps, rv.deps), nil
 			}
@@ -573,7 +589,40 @@ func daysInMonth(y, m int) int {
 	}
 }
 
+func evalComparisonOp(op string, cmp int) bool {
+	switch op {
+	case "==":
+		return cmp == 0
+	case "!=":
+		return cmp != 0
+	case "<":
+		return cmp < 0
+	case "<=":
+		return cmp <= 0
+	case ">":
+		return cmp > 0
+	case ">=":
+		return cmp >= 0
+	default:
+		return false
+	}
+}
+
 func compareValues(a, b any) (int, bool) {
+	if am, aok := a.(Money); aok {
+		bm, bok := b.(Money)
+		if !bok {
+			return 0, false
+		}
+		cmp, err := CompareMoney(am, bm)
+		if err != nil {
+			return 0, false
+		}
+		return cmp, true
+	}
+	if _, bok := b.(Money); bok {
+		return 0, false
+	}
 	if _, isDec := a.(Decimal); isDec {
 		if da, aok := toDecimal(a); aok {
 			if db, bok := toDecimal(b); bok {

@@ -226,3 +226,45 @@ func TestMoneyComparisonReflexiveProperty(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEvalBinaryMoneyComparison(t *testing.T) {
+	cases := []struct {
+		name string
+		expr string
+		env  map[string]any
+		want bool
+		fail bool
+	}{
+		{"equal same currency", "a == b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 500, Currency: "INR"}}, true, false},
+		{"less same currency", "a < b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 800, Currency: "INR"}}, true, false},
+		{"greater same currency", "a > b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 800, Currency: "INR"}}, false, false},
+		{"currency mismatch", "a < b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 500, Currency: "USD"}}, false, true},
+		{"empty currency", "a < b", map[string]any{"a": Money{Amount: 500, Currency: ""}, "b": Money{Amount: 800, Currency: ""}}, false, true},
+		{"money in mismatch", "a in [b]", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": Money{Amount: 500, Currency: "USD"}}, false, true},
+		{"money in non-money", "a in [b]", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": int64(500)}, false, true},
+		{"money vs int", "a == b", map[string]any{"a": Money{Amount: 500, Currency: "INR"}, "b": int64(500)}, false, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ast, err := parseExpr(tc.expr)
+			if err != nil {
+				t.Fatalf("parse %q: %v", tc.expr, err)
+			}
+			ctx := &evalCtx{env: tc.env}
+			got, err := ctx.eval(ast)
+			if tc.fail {
+				if err == nil {
+					t.Fatalf("expected error for %s, got %+v", tc.name, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %s: %v", tc.name, err)
+			}
+			if got.val != tc.want {
+				t.Fatalf("got %v, want %v", got.val, tc.want)
+			}
+		})
+	}
+}
