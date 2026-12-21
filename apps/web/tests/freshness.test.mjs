@@ -44,6 +44,15 @@ test("resolveReviewDate checks review_due and skips blank values", () => {
         review_by: "2027-03-06",
       },
     }),
+    "2027-03-06",
+  );
+  assert.equal(
+    resolveReviewDate({
+      rulepack_spec: {
+        provenance: { review_by: "", review_due: "2027-02-01" },
+        review_due: "2027-03-06",
+      },
+    }),
     "2027-02-01",
   );
   assert.equal(
