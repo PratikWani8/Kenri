@@ -206,7 +206,9 @@ for (const { route, file } of ROUTES) {
       const nameIssues = validateAccessibleNames(document);
       assert.equal(nameIssues.length, 0, `${route} accessible name issues:\n${nameIssues.join('\n')}`);
 
-      // jsdom does not compute CSS layout/colors; color-contrast requires a real browser.
+      // jsdom does not compute CSS layout/colors, so color-contrast cannot run accurately here.
+      // Follow-up (#325): add a Playwright + Chromium job serving apps/web/out/ to run
+      // axe-core with color-contrast enabled across /, /programs/detail/, and /workspace/.
       const results = await axe.run(document.documentElement, {
         rules: {
           'color-contrast': { enabled: false },
