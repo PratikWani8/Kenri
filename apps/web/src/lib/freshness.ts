@@ -54,8 +54,8 @@ export function resolveReviewDate(program: {
   const candidates = [
     program.review_by,
     spec?.provenance?.review_by,
-    spec?.review_by,
     spec?.provenance?.review_due,
+    spec?.review_by,
     spec?.review_due,
   ];
   for (const candidate of candidates) {
