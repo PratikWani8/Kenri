@@ -35,7 +35,9 @@ function getAccessibleName(el, doc) {
   }
 
   if (el.id) {
-    const label = doc.querySelector(`label[for="${el.id.replace(/"/g, '\\"')}"]`);
+    const label = [...doc.querySelectorAll('label[for]')].find(
+      (candidate) => candidate.getAttribute('for') === el.id,
+    );
     if (label?.textContent?.trim()) return label.textContent.trim();
   }
 
@@ -65,6 +67,10 @@ function validateLandmarks(doc) {
     issues.push('Missing <main> landmark.');
   } else if (mains.length > 1) {
     issues.push(`Expected 1 <main> landmark, found ${mains.length}.`);
+  }
+
+  if (doc.querySelectorAll('h1').length === 0) {
+    issues.push('Missing <h1> heading.');
   }
 
   const navs = [...doc.querySelectorAll('nav, [role="navigation"]')];
@@ -231,4 +237,16 @@ test('styles and client components retain focus, reduced motion, and live-region
   assert.match(screener, /aria-live="polite"/);
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
+});
+
+test('workspace editorial summary uses accessible headings, labels, and table semantics', () => {
+  const workspace = fs.readFileSync('apps/web/src/app/workspace/workspace.tsx', 'utf8');
+
+  assert.match(workspace, /aria-labelledby="workspace-summary-heading"/);
+  assert.match(workspace, /<h2 id="workspace-summary-heading">/);
+  assert.match(workspace, /<dl className="workspace-summary-metrics">/);
+  assert.match(workspace, /aria-labelledby="coverage-region-heading"/);
+  assert.match(workspace, /aria-labelledby="coverage-category-heading"/);
+  assert.match(workspace, /aria-labelledby="freshness-review-heading"/);
+  assert.match(workspace, /<th scope="col">/);
 });
