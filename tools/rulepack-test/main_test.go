@@ -142,8 +142,8 @@ func TestSurvivingMutantsKilledByBoundaryTest(t *testing.T) {
 	if stats.total == 0 {
 		t.Fatal("expected parameter, operator, and effective-date mutants to be generated")
 	}
-	if stats.killed+len(stats.survived) != stats.total {
-		t.Fatalf("inconsistent stats: total=%d killed=%d survived=%d", stats.total, stats.killed, len(stats.survived))
+	if stats.total != 5 || stats.killed != 2 || len(stats.survived) != 3 {
+		t.Fatalf("unexpected mutant stats: total=%d killed=%d survived=%d (%v)", stats.total, stats.killed, len(stats.survived), stats.survived)
 	}
 	foundParamSurv := false
 	for _, s := range stats.survived {
