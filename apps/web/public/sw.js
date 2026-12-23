@@ -11,6 +11,12 @@ const CORE_ASSETS = [
   "/checks.json",
 ];
 
+const OPTIONAL_PRECACHE_ASSETS = [
+  "/fonts/fraunces.woff2",
+  "/fonts/manrope.woff2",
+  "/programs/detail/",
+];
+
 function shellDependencies(html) {
   const dependencies = new Set();
   const pattern = /(?:src|href)\s*=\s*(["'])(.*?)\1/g;
@@ -39,9 +45,17 @@ self.addEventListener("install", (event) => {
       const html = await shell.clone().text();
       await cache.put("/", shell);
       await cache.addAll([...CORE_ASSETS, ...shellDependencies(html)]);
-      await self.skipWaiting();
+      await Promise.allSettled(
+        OPTIONAL_PRECACHE_ASSETS.map((asset) => cache.add(asset)),
+      );
     })(),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -235,7 +249,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/_next/static/")) {
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/fonts/")) {
     event.respondWith(cacheFirst(event, request, CACHE_NAME));
     return;
   }
