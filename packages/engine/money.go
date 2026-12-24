@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -118,7 +119,30 @@ func (d Decimal) String() string {
 
 func decimalFromInt(v int64) Decimal { return Decimal{Scaled: v, Scale: 0} }
 
-// toDecimal converts int/int64/Decimal and finite float64 expression values.
+// parseSignedDecimal parses an optional leading '-' followed by an unsigned
+// fixed-point decimal literal, preserving exact precision without float64.
+func parseSignedDecimal(s string) (Decimal, error) {
+	if s == "" {
+		return Decimal{}, fmt.Errorf("empty decimal literal")
+	}
+	neg := false
+	if s[0] == '-' {
+		neg = true
+		s = s[1:]
+	}
+	d, err := ParseDecimal(s)
+	if err != nil {
+		return Decimal{}, err
+	}
+	if neg {
+		return d.Neg()
+	}
+	return d, nil
+}
+
+// toDecimal converts int/int64/Decimal, json.Number, and finite float64
+// expression values into exact Decimal values. json.Number is parsed directly
+// without passing through float64.
 func toDecimal(v any) (Decimal, bool) {
 	switch n := v.(type) {
 	case Decimal:
@@ -127,14 +151,15 @@ func toDecimal(v any) (Decimal, bool) {
 		return decimalFromInt(int64(n)), true
 	case int64:
 		return decimalFromInt(n), true
+	case json.Number:
+		d, err := parseSignedDecimal(n.String())
+		return d, err == nil
 	case float64:
 		if math.IsNaN(n) || math.IsInf(n, 0) {
 			return Decimal{}, false
 		}
-		if d, err := ParseDecimal(strconv.FormatFloat(n, 'f', -1, 64)); err == nil {
-			return d, true
-		}
-		return Decimal{}, false
+		d, err := parseSignedDecimal(strconv.FormatFloat(n, 'f', -1, 64))
+		return d, err == nil
 	default:
 		return Decimal{}, false
 	}
