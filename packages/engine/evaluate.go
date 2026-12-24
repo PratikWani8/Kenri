@@ -59,6 +59,18 @@ func (c *CompiledRulepack) Evaluate(in Inputs, asOf string, opt Options) (Decisi
 	for k, v := range in {
 		env[k] = v
 	}
+	for _, spec := range rp.Inputs {
+		if spec.Type != "decimal" {
+			continue
+		}
+		v, ok := env[spec.ID]
+		if !ok || v == nil {
+			continue
+		}
+		if d, dok := toDecimal(v); dok {
+			env[spec.ID] = d
+		}
+	}
 	for _, p := range rp.Parameters {
 		if v, ok := resolveParameterValue(p, asOf); ok {
 			env[p.ID] = v
