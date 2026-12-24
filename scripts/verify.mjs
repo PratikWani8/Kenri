@@ -23,14 +23,15 @@ try {
   run("go", ["test", ...raceFlags, "-cover", ...modules]);
   run("go", ["run", "./tools/rulepack-lint", "./rulepacks"]);
   run("go", ["run", "./tools/rulepack-test", "--mutate", "./rulepacks"]);
+  const asOf = new Date().toISOString().slice(0, 10);
   run("go", [
-  "run",
-  "./tools/rulepack-diff",
-  "--freshness",
-  "--as-of",
-  "2026-12-08",
-  "./rulepacks",
-]);
+    "run",
+    "./tools/rulepack-diff",
+    "--freshness",
+    "--as-of",
+    asOf,
+    "./rulepacks",
+  ]);
   web("build");
   const wasm = readFileSync(new URL("../apps/web/out/kenri.wasm", import.meta.url));
   const compressedSize = brotliCompressSync(wasm).length;
@@ -45,6 +46,9 @@ try {
   run(process.execPath, [
     "--test", "packages/consent/consent.test.mjs", "packages/packet/packet.test.mjs",
     "packages/sdk-ts/sdk.test.mjs", ".github/scripts/wocs-guard.test.js",
+  ]);
+  run(process.platform === "win32" ? "python" : "python3", [
+    "-m", "unittest", "discover", "-s", "packages/sdk-py",
   ]);
 } catch (error) {
   console.error(error.message);

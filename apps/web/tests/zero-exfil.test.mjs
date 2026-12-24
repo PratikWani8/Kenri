@@ -71,7 +71,11 @@ test('eligibility receipt UI makes no network requests and signs only decision m
   assert.match(consent, /ELIGIBILITY_RECEIPT_FIELDS\.map/);
   assert.doesNotMatch(ui, /new FormData|localStorage|indexedDB|sessionStorage/);
   assert.doesNotMatch(sharing, /localStorage|indexedDB|sessionStorage/);
-  assert.match(ui, /Verify receipt/);
-  assert.match(ui, /Export answer-free receipt/);
-  assert.match(ui, /Encrypt receipt for caseworker/);
+  const en = JSON.parse(fs.readFileSync('apps/web/src/i18n/en.json', 'utf8'));
+  assert.match(ui, /t\("receipt\.verify_button"\)/);
+  assert.match(ui, /t\("receipt\.export"\)/);
+  assert.match(ui, /t\("receipt\.encrypt_button"\)/);
+  assert.equal(en['receipt.verify_button'], 'Verify receipt');
+  assert.equal(en['receipt.export'], 'Export answer-free receipt');
+  assert.equal(en['receipt.encrypt_button'], 'Encrypt receipt for caseworker');
 });

@@ -325,9 +325,7 @@ setFacets(page.facets);
       <div className="catalog-results">
         {cloudError && (
           <div className="checker-message" role="alert">
-            <span>
-              Published listings could not load from the database. Check your connection or workspace configuration.
-            </span>{" "}
+            <span>{t("catalog.cloud_error")}</span>{" "}
             <button
               type="button"
               className="secondary"
@@ -339,9 +337,7 @@ setFacets(page.facets);
         )}
         {usingCachedFallback && (
           <div className="checker-message" role="status">
-            <span>
-              Showing saved catalog listings. Retry to refresh them.
-            </span>{" "}
+            <span>{t("catalog.cached_fallback")}</span>{" "}
             <button
               type="button"
               className="secondary"
@@ -361,13 +357,13 @@ setFacets(page.facets);
   ? t("catalog.loading")
   : cloudError
     ? t("catalog.unavailable")
-    : `${totalCount} ${totalCount === 1 ? "program" : "programs"}`}
+    : `${totalCount} ${totalCount === 1 ? t("catalog.program_singular") : t("catalog.program_plural")}`}
         </p>
        {!loading && !cloudError && results.length === 0 ? (
           <div className="panel empty">
             <CategoryIcon category="" />
             <h3>{catalogCount === 0 ? t("catalog.empty_title") : t("catalog.empty_filtered_title")}</h3>
-            <p>{catalogCount === 0 ? "Sign in to the workspace to submit, review, and publish benefit programs." : "Try a different search or browse all programs."}</p>
+            <p>{catalogCount === 0 ? t("catalog.empty_body") : t("catalog.empty_filtered_body")}</p>
             {catalogCount === 0
               ? <Link className="button secondary" href="/workspace/">{t("catalog.open_workspace")}</Link>
               : <button className="secondary" type="button" onClick={() => change(defaults)}>{t("catalog.reset_search")}</button>}
@@ -389,7 +385,7 @@ setFacets(page.facets);
                     <div className="card-top">
                       <CategoryIcon category={category || program.category} />
                       <span className={program.hasCheck ? "tag check-tag" : "tag"}>
-                        {program.hasCheck ? `Private check · ${questionCount}q` : t("catalog.guidance_badge")}
+                        {program.hasCheck ? `${t("catalog.private_check_tag")} · ${questionCount}q` : t("catalog.guidance_badge")}
                       </span>
                       <span className="tag" data-freshness={freshness.status}>
                         {freshness.label}
@@ -420,12 +416,15 @@ setFacets(page.facets);
             {!loading && !cloudError && totalCount > pageSize && (
   <div className="more-results">
     <p>
-      Showing {results.length} of {totalCount} programs
+      {t("catalog.showing_summary")
+        .replace("{shown}", String(results.length))
+        .replace("{total}", String(totalCount))
+        .replace("{label}", totalCount === 1 ? t("catalog.program_singular") : t("catalog.program_plural"))}
     </p>
 
     {moreError && (
       <p className="checker-message" role="alert">
-        Could not load more programs. Please try again.
+        {t("catalog.more_error")}
       </p>
     )}
 

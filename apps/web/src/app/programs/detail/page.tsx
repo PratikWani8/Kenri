@@ -95,8 +95,7 @@ export default function ProgramDetailPage() {
         <section className="panel">
           <h1>{t("detail.not_found")}</h1>
           <p>
-            {error ||
-              "This listing may have been withdrawn or the link is incomplete."}
+            {error || t("detail.not_found_body")}
           </p>
         </section>
       </main>
@@ -153,14 +152,14 @@ export default function ProgramDetailPage() {
         <p>{program.description}</p>
 
         <p className="source-date">
-          Published{" "}
+          {t("detail.published")}{" "}
           <time dateTime={program.published_at.slice(0, 10)}>
             {displayDate(program.published_at.slice(0, 10))}
           </time>
 
           {check
-            ? ` · ${Object.keys(check.questions).length} local check questions · Rulepack ${check.id}`
-            : " · Official guidance link"}
+            ? ` · ${Object.keys(check.questions).length} ${t("detail.local_check_questions")} · ${t("detail.rulepack_label")} ${check.id}`
+            : ` · ${t("detail.official_guidance_link")}`}
         </p>
 
         {workspaceKey && (
@@ -200,7 +199,7 @@ export default function ProgramDetailPage() {
 
           <p>
             {check?.next ??
-              `Use ${program.authority} to check up-to-date requirements and how to get support.`}
+              `${t("detail.guidance_fallback_prefix")} ${program.authority} ${t("detail.guidance_fallback_suffix")}`}
           </p>
 
           <a
@@ -208,12 +207,12 @@ export default function ProgramDetailPage() {
             href={program.source}
             rel="noreferrer"
           >
-            Read the guidance from {program.authority}{" "}
+            {t("detail.read_guidance_from")} {program.authority}{" "}
             <Icon name="external" />
           </a>
 
           <p className="source-date">
-            Published{" "}
+            {t("detail.published")}{" "}
             <time dateTime={program.published_at.slice(0, 10)}>
               {displayDate(program.published_at.slice(0, 10))}
             </time>
@@ -227,7 +226,7 @@ export default function ProgramDetailPage() {
       >
         <div className="print-checklist-header">
           <div>
-            <p className="eyebrow">Official next-steps checklist</p>
+            <p className="eyebrow">{t("detail.checklist_eyebrow")}</p>
             <h2 id="print-checklist-heading">{program.title}</h2>
             <p className="source-date">
               {program.authority} <span aria-hidden="true">·</span> {program.region}{" "}
@@ -238,19 +237,19 @@ export default function ProgramDetailPage() {
             type="button"
             className="secondary no-print"
             onClick={() => window.print()}
-            aria-label={`Print official next-steps checklist for ${program.title}`}
+            aria-label={`${t("detail.print_checklist")}: ${program.title}`}
           >
-            Print Checklist
+            {t("detail.print_checklist")}
           </button>
         </div>
 
         <p className="print-privacy-note">
-          This checklist includes only official scheme guidance and document requirements. Personal eligibility answers are never included.
+          {t("detail.print_privacy_note")}
         </p>
 
         <dl className="print-checklist-meta">
           <div>
-            <dt>Official source URL</dt>
+            <dt>{t("detail.source_url_label")}</dt>
             <dd>
               <a className="print-source-url" href={program.source} rel="noreferrer">
                 {program.source}
@@ -258,7 +257,7 @@ export default function ProgramDetailPage() {
             </dd>
           </div>
           <div>
-            <dt>Published date</dt>
+            <dt>{t("detail.published_date_label")}</dt>
             <dd>
               <time dateTime={program.published_at.slice(0, 10)}>
                 {displayDate(program.published_at.slice(0, 10))}
@@ -267,13 +266,13 @@ export default function ProgramDetailPage() {
           </div>
           {check && (
             <div>
-              <dt>Rulepack reference</dt>
+              <dt>{t("detail.rulepack_ref_label")}</dt>
               <dd>{check.id}</dd>
             </div>
           )}
         </dl>
 
-        <h3>Required verification documents</h3>
+        <h3>{t("detail.required_docs_heading")}</h3>
         {verificationDocs.length > 0 ? (
           <ul className="print-checklist-items">
             {verificationDocs.map((doc) => (
@@ -287,18 +286,16 @@ export default function ProgramDetailPage() {
           <ul className="print-checklist-items">
             <li>
               <span className="print-checkbox" aria-hidden="true" />
-              <span>
-                Review the official source page for the current list of required identity, residency, or income documents.
-              </span>
+              <span>{t("detail.default_doc_note")}</span>
             </li>
           </ul>
         )}
 
-        <h3>Official next steps</h3>
+        <h3>{t("detail.next_steps_heading")}</h3>
         {check?.scope && <p>{check.scope}</p>}
         <p>
           {check?.next ??
-            `Visit the official guidance from ${program.authority} to confirm current eligibility rules and application steps.`}
+            `${t("detail.next_steps_fallback_prefix")} ${program.authority} ${t("detail.next_steps_fallback_suffix")}`}
         </p>
       </section>
     </main>

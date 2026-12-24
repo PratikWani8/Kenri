@@ -4,9 +4,40 @@
   "description": "Find public benefits by country and need, check eligibility privately offline, and follow official guidance.",
   "scope": "/",
   "start_url": "/",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["government", "utilities", "lifestyle"],
   "display": "standalone",
   "background_color": "#faf6f0",
   "theme_color": "#24152f",
+  "shortcuts": [
+    {
+      "name": "Check eligibility",
+      "short_name": "Check",
+      "description": "Find public benefits and check eligibility privately offline.",
+      "url": "/",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Browse programs",
+      "short_name": "Programs",
+      "description": "Browse the public benefits catalog.",
+      "url": "/#browse",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

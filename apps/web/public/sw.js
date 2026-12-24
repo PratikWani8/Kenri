@@ -11,6 +11,11 @@ const CORE_ASSETS = [
   "/checks.json",
 ];
 
+const OPTIONAL_PRECACHE_ASSETS = [
+  "/fonts/fraunces.woff2",
+  "/fonts/manrope.woff2",
+];
+
 function shellDependencies(html) {
   const dependencies = new Set();
   const pattern = /(?:src|href)\s*=\s*(["'])(.*?)\1/g;
@@ -39,9 +44,29 @@ self.addEventListener("install", (event) => {
       const html = await shell.clone().text();
       await cache.put("/", shell);
       await cache.addAll([...CORE_ASSETS, ...shellDependencies(html)]);
-      await self.skipWaiting();
+      await Promise.allSettled(
+        OPTIONAL_PRECACHE_ASSETS.map((asset) => cache.addAll([asset])),
+      );
+      try {
+        const detail = await fetch("/programs/detail/");
+        if (detail.ok) {
+          const detailHtml = await detail.clone().text();
+          await cache.put("/programs/detail/", detail);
+          await Promise.allSettled(
+            shellDependencies(detailHtml).map((dep) => cache.addAll([dep])),
+          );
+        }
+      } catch {
+        // Optional detail-route precache failure must not block install.
+      }
     })(),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -235,7 +260,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/_next/static/")) {
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/fonts/")) {
     event.respondWith(cacheFirst(event, request, CACHE_NAME));
     return;
   }

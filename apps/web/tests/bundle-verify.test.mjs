@@ -10,6 +10,7 @@ import {
   canonicalSignedPayload,
   isValidBundle,
   verifyBundle,
+  verifyConfiguredBundle,
 } from "../src/lib/bundle-verify.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -219,4 +220,23 @@ test("missing entry file and malformed bundles are rejected", async () => {
   );
   const malformed = await verifyBundle({ nope: true }, {}, publicKeyPem);
   assert.equal(malformed.ok, false);
+});
+
+test("verifyConfiguredBundle skips trust without configured key and verifies when provided (#318)", async () => {
+  const { bundle, files, publicKeyPem } = makeBundle();
+
+  // Without an externally configured key, never trust bundle.public_key_pem.
+  const unverified = await verifyConfiguredBundle(bundle, files, "");
+  assert.deepEqual(unverified, { status: "unverified", errors: [], rulepackCount: 2 });
+
+  // With the configured matching key, verification succeeds.
+  const verified = await verifyConfiguredBundle(bundle, files, publicKeyPem);
+  assert.deepEqual(verified, { status: "verified", errors: [], rulepackCount: 2 });
+
+  // With a different configured key, verification fails even though bundle embeds its own key.
+  const { publicKey: otherKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const otherPem = otherKey.export({ type: "spki", format: "pem" });
+  const failed = await verifyConfiguredBundle(bundle, files, otherPem);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.errors.join("\n"), /signature verification failed/);
 });

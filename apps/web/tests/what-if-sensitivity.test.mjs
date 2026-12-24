@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   analyzeWhatIfSensitivity,
   buildCliffEffectCurves,
+  describeCliffCurve,
   extractDateThresholds,
   extractNumericThresholds,
   formatSensitivityValue,
@@ -431,7 +432,76 @@ test("what-if helper and checker contain no network or storage exfiltration", ()
   );
 
   const checker = fs.readFileSync("apps/web/src/app/programs/detail/eligibility-check.tsx", "utf8");
-  assert.match(checker, /What-If sensitivity explorer/);
-  assert.match(checker, /Reset to original answers/);
+  assert.match(checker, /t\("what_if\.heading"\)/);
+  assert.match(checker, /t\("what_if\.reset"\)/);
+  assert.match(checker, /CliffEffectCurve/);
+  assert.match(checker, /aria-expanded=\{whatIfExpanded\}/);
+  assert.match(checker, /useMemo/);
   assert.doesNotMatch(checker, /localStorage|sessionStorage|indexedDB|sendBeacon/);
+
+  const curveComponent = fs.readFileSync("apps/web/src/app/programs/detail/cliff-effect-curve.tsx", "utf8");
+  assert.match(curveComponent, /className="sr-only"/);
+  assert.match(curveComponent, /className="cliff-marker"/);
+  assert.match(curveComponent, /aria-pressed=\{isSelected\}/);
+  assert.doesNotMatch(curveComponent, /fetch|XMLHttpRequest|localStorage|sessionStorage|indexedDB|sendBeacon/);
+});
+
+test("describeCliffCurve formats screen-reader summaries and honors includeCurves flag", () => {
+  const evaluate = makeDeterministicEvaluator();
+  const baselineAnswers = { resident: true, annual_income: 26000, age: 30 };
+  const baselineDecision = JSON.parse(
+    evaluate(JSON.stringify(sampleRulepack), JSON.stringify(baselineAnswers), "2026-12-19"),
+  );
+
+  const withoutCurves = analyzeWhatIfSensitivity({
+    rulepack: sampleRulepack,
+    questions: sampleQuestions,
+    answers: baselineAnswers,
+    baselineDecision,
+    asOf: "2026-12-19",
+    evaluate,
+    includeCurves: false,
+  });
+  assert.ok(withoutCurves.length > 0);
+  assert.ok(withoutCurves.every((item) => item.curve === undefined));
+
+  const withCurves = analyzeWhatIfSensitivity({
+    rulepack: sampleRulepack,
+    questions: sampleQuestions,
+    answers: baselineAnswers,
+    baselineDecision,
+    asOf: "2026-12-19",
+    evaluate,
+  });
+  const incomeItem = withCurves.find((item) => item.inputId === "annual_income");
+  assert.ok(incomeItem?.curve);
+
+  const summary = describeCliffCurve(incomeItem.curve, "USD", (outcome) => outcome.replaceAll("_", " "));
+  assert.equal(summary.hasTransitions, true);
+  assert.equal(summary.cliffCount, 1);
+  assert.match(summary.summaryText, /Annual income/);
+  assert.match(summary.summaryText, /1 cliff transition/);
+
+  const flatSummary = describeCliffCurve({
+    inputId: "age",
+    type: "int",
+    label: "Your age",
+    points: [
+      { value: 20, outcome: "eligible" },
+      { value: 30, outcome: "eligible" },
+    ],
+    cliffs: [],
+  });
+  assert.equal(flatSummary.hasTransitions, false);
+  assert.match(flatSummary.summaryText, /no cliff transitions/);
+
+  const emptySummary = describeCliffCurve({
+    inputId: "age",
+    type: "int",
+    label: "Your age",
+    points: [],
+    cliffs: [],
+  });
+  assert.equal(emptySummary.cliffCount, 0);
+  assert.match(emptySummary.summaryText, /no evaluated points/);
 });

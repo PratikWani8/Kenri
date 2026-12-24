@@ -44,6 +44,55 @@ async function fetchWithTimeout<T>(
   }
 }
 
+const textEncoder = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return textEncoder.encode(value).byteLength;
+}
+
+function validateQuestionsSpec(
+  raw: unknown,
+  prefix = "",
+): { value?: BulkSchemeRow["questions_spec"]; error?: string } {
+  if (raw === undefined || raw === null) return { value: undefined };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: `${prefix}questions_spec must be a JSON object.` };
+  }
+  const spec = raw as Record<string, unknown>;
+  if (Object.values(spec).some((value) => typeof value !== "object" || value === null || Array.isArray(value))) {
+    return { error: `${prefix}questions_spec entries must be objects.` };
+  }
+  if (utf8ByteLength(JSON.stringify(spec)) > 16384) {
+    return { error: `${prefix}questions_spec exceeds 16 KiB.` };
+  }
+  return { value: spec as BulkSchemeRow["questions_spec"] };
+}
+
+function validateRulepackSpec(
+  raw: unknown,
+  prefix = "",
+): { value?: BulkSchemeRow["rulepack_spec"]; error?: string } {
+  if (raw === undefined || raw === null) return { value: undefined };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: `${prefix}rulepack_spec must be a JSON object.` };
+  }
+  const spec = raw as Record<string, unknown>;
+  if (spec.id !== undefined && (typeof spec.id !== "string" || String(spec.id).trim().length < 1 || String(spec.id).trim().length > 120)) {
+    return { error: `${prefix}rulepack_spec.id must be a non-empty string of at most 120 characters.` };
+  }
+  if (spec.criteria !== undefined && !Array.isArray(spec.criteria)) {
+    return { error: `${prefix}rulepack_spec.criteria must be an array.` };
+  }
+  if (utf8ByteLength(JSON.stringify(spec)) > 65536) {
+    return { error: `${prefix}rulepack_spec exceeds 64 KiB.` };
+  }
+  return { value: spec as BulkSchemeRow["rulepack_spec"] };
+}
+
+function isValidSlug(slug: string): boolean {
+  return slug.length >= 1 && slug.length <= 80 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);
+}
+
 export async function draftSchemeWithAI({
   provider,
   apiKey,
@@ -73,10 +122,12 @@ export async function draftSchemeWithAI({
 
   if (provider === "gemini") {
     const endpoint = new URL("/v1beta/models/gemini-2.5-flash:generateContent", origin);
-    endpoint.searchParams.set("key", apiKey.trim());
     const data = await fetchWithTimeout(endpoint.toString(), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey.trim(),
+      },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: "application/json" },
@@ -128,9 +179,28 @@ export async function draftSchemeWithAI({
 
   const jsonMatch = rawText.match(/\{[\s\S]*\}/);
   if (!jsonMatch) throw new Error("AI response did not contain valid JSON.");
-  const parsed = JSON.parse(jsonMatch[0]) as Partial<BulkSchemeRow>;
+  const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("AI response JSON must be an object.");
+  }
+
+  for (const field of ["slug", "title", "region", "category", "authority", "description", "evidence"] as const) {
+    const value = parsed[field];
+    if (value !== undefined && value !== null && typeof value === "object") {
+      throw new Error(`AI response field "${field}" must be a primitive value.`);
+    }
+  }
+
+  const questionsCheck = validateQuestionsSpec(parsed.questions_spec);
+  if (questionsCheck.error) throw new Error(questionsCheck.error);
+  const rulepackCheck = validateRulepackSpec(parsed.rulepack_spec);
+  if (rulepackCheck.error) throw new Error(rulepackCheck.error);
+
+  const trimmedSlug = typeof parsed.slug === "string" ? parsed.slug.trim() : undefined;
+  const validatedSlug = trimmedSlug !== undefined && isValidSlug(trimmedSlug) ? trimmedSlug : undefined;
+
   return {
-    slug: parsed.slug,
+    slug: validatedSlug,
     title: String(parsed.title ?? "").slice(0, 150),
     region: String(parsed.region ?? "Global").slice(0, 60),
     category: String(parsed.category ?? "Income & savings").slice(0, 60),
@@ -138,8 +208,8 @@ export async function draftSchemeWithAI({
     source: sourceUrl.trim(),
     description: String(parsed.description ?? "").slice(0, 700),
     evidence: String(parsed.evidence ?? `Official source: ${sourceUrl.trim()}`).slice(0, 3000),
-    questions_spec: parsed.questions_spec,
-    rulepack_spec: parsed.rulepack_spec,
+    questions_spec: questionsCheck.value,
+    rulepack_spec: rulepackCheck.value,
   };
 }
 
@@ -325,48 +395,23 @@ export function parseBulkInput(raw: string): { valid: BulkSchemeRow[]; errors: s
       errors.push(`Row ${rowNumber}: field length exceeds the workspace limits.`);
       return;
     }
-    if (slug !== undefined && (slug.length < 1 || slug.length > 80 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug))) {
+    if (slug !== undefined && !isValidSlug(slug)) {
       errors.push(`Row ${rowNumber}: invalid slug (use lowercase kebab-case, 1-80 characters).`);
       return;
     }
-    let questionsSpec: BulkSchemeRow["questions_spec"] | undefined;
-    if (row.questions_spec !== undefined && row.questions_spec !== null) {
-      if (typeof row.questions_spec !== "object" || Array.isArray(row.questions_spec)) {
-        errors.push(`Row ${rowNumber}: questions_spec must be a JSON object.`);
-        return;
-      }
-      const spec = row.questions_spec as Record<string, unknown>;
-      if (Object.values(spec).some((value) => typeof value !== "object" || value === null || Array.isArray(value))) {
-        errors.push(`Row ${rowNumber}: questions_spec entries must be objects.`);
-        return;
-      }
-      if (JSON.stringify(spec).length > 16384) {
-        errors.push(`Row ${rowNumber}: questions_spec exceeds 16 KiB.`);
-        return;
-      }
-      questionsSpec = spec as BulkSchemeRow["questions_spec"];
+    const questionsCheck = validateQuestionsSpec(row.questions_spec, `Row ${rowNumber}: `);
+    if (questionsCheck.error) {
+      errors.push(questionsCheck.error);
+      return;
     }
-    let rulepackSpec: BulkSchemeRow["rulepack_spec"] | undefined;
-    if (row.rulepack_spec !== undefined && row.rulepack_spec !== null) {
-      if (typeof row.rulepack_spec !== "object" || Array.isArray(row.rulepack_spec)) {
-        errors.push(`Row ${rowNumber}: rulepack_spec must be a JSON object.`);
-        return;
-      }
-      const spec = row.rulepack_spec as Record<string, unknown>;
-      if (spec.id !== undefined && (typeof spec.id !== "string" || String(spec.id).trim().length < 1 || String(spec.id).trim().length > 120)) {
-        errors.push(`Row ${rowNumber}: rulepack_spec.id must be a non-empty string of at most 120 characters.`);
-        return;
-      }
-      if (spec.criteria !== undefined && !Array.isArray(spec.criteria)) {
-        errors.push(`Row ${rowNumber}: rulepack_spec.criteria must be an array.`);
-        return;
-      }
-      if (JSON.stringify(spec).length > 65536) {
-        errors.push(`Row ${rowNumber}: rulepack_spec exceeds 64 KiB.`);
-        return;
-      }
-      rulepackSpec = spec as BulkSchemeRow["rulepack_spec"];
+    const questionsSpec = questionsCheck.value;
+
+    const rulepackCheck = validateRulepackSpec(row.rulepack_spec, `Row ${rowNumber}: `);
+    if (rulepackCheck.error) {
+      errors.push(rulepackCheck.error);
+      return;
     }
+    const rulepackSpec = rulepackCheck.value;
     valid.push({
       slug,
       title, region, category, authority, description, source, evidence,

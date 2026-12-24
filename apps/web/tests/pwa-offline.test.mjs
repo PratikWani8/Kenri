@@ -193,6 +193,9 @@ test('service worker precaches shell dependencies and required assets before act
   assert.ok(await cache.match('/'));
   assert.ok(await cache.match('/_next/static/css/app.css'));
   assert.ok(await cache.match('/_next/static/chunks/app.js'));
+  assert.equal(worker.lifecycle.skipWaitingCalled, false);
+
+  worker.handlers.get('message')({ data: { type: 'SKIP_WAITING' } });
   assert.equal(worker.lifecycle.skipWaitingCalled, true);
 
   const failingWorker = createWorker(async (request) => {

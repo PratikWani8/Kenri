@@ -16,8 +16,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
       - name: Validate apps/api/openapi.yaml
         run: npx --yes @redocly/cli@1.25.0 lint apps/api/openapi.yaml --skip-rule no-server-example.com --skip-rule operation-4xx-response --skip-rule info-license
+      - name: Check breaking OpenAPI changes
+        run: bash scripts/oasdiff.sh

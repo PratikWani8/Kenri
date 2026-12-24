@@ -181,3 +181,141 @@ test("draftSchemeWithAI aborts with a clear timeout message", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("draftSchemeWithAI sends Gemini key in x-goog-api-key header, not query string", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedHeaders = {};
+
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = init?.headers ?? {};
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    title: "Example Scheme",
+                    region: "United Kingdom",
+                    category: "Housing",
+                    authority: "GOV.UK",
+                    description: "Monthly support payment for eligible low-income households.",
+                    questions_spec: { age: { label: "Age", min: 18 } },
+                    rulepack_spec: { id: "example-v1", criteria: [{ id: "c1" }] },
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+
+  try {
+    const result = await draftSchemeWithAI({
+      provider: "gemini",
+      apiKey: "secret-gemini-key",
+      sourceUrl: "https://www.gov.uk/example",
+      sourceNotes: "Official guidance",
+    });
+    assert.equal(new URL(capturedUrl).searchParams.get("key"), null);
+    assert.equal(capturedHeaders["x-goog-api-key"], "secret-gemini-key");
+    assert.deepEqual(result.questions_spec, { age: { label: "Age", min: 18 } });
+    assert.deepEqual(result.rulepack_spec, { id: "example-v1", criteria: [{ id: "c1" }] });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("draftSchemeWithAI rejects invalid or oversized questions_spec and rulepack_spec payloads", async () => {
+  const originalFetch = globalThis.fetch;
+  const payloads = [
+    {
+      payload: { title: "Bad Q", questions_spec: ["not-an-object"] },
+      expected: /questions_spec must be a JSON object/i,
+    },
+    {
+      payload: { title: "Bad Q Entry", questions_spec: { x: "scalar" } },
+      expected: /questions_spec entries must be objects/i,
+    },
+    {
+      payload: { title: "Big Q", questions_spec: { big: { label: "x".repeat(17000) } } },
+      expected: /questions_spec exceeds 16 KiB/i,
+    },
+    {
+      payload: { title: "Multibyte Big Q", questions_spec: { big: { label: "अ".repeat(6000) } } },
+      expected: /questions_spec exceeds 16 KiB/i,
+    },
+    {
+      payload: { title: "Bad RP Id", rulepack_spec: { id: "" } },
+      expected: /rulepack_spec\.id must be a non-empty string/i,
+    },
+    {
+      payload: { title: "Bad RP Criteria", rulepack_spec: { id: "ok", criteria: {} } },
+      expected: /rulepack_spec\.criteria must be an array/i,
+    },
+  ];
+
+  try {
+    for (const { payload, expected } of payloads) {
+      globalThis.fetch = async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+
+      await assert.rejects(
+        () =>
+          draftSchemeWithAI({
+            provider: "gemini",
+            apiKey: "secret-gemini-key",
+            sourceUrl: "https://www.gov.uk/example",
+            sourceNotes: "Official guidance",
+          }),
+        expected,
+      );
+    }
+
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      slug: "Bad Slug!",
+                      title: "Example Scheme",
+                      region: "United Kingdom",
+                      category: "Housing",
+                      authority: "GOV.UK",
+                      description: "Monthly support payment for eligible low-income households.",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const droppedSlug = await draftSchemeWithAI({
+      provider: "gemini",
+      apiKey: "secret-gemini-key",
+      sourceUrl: "https://www.gov.uk/example",
+      sourceNotes: "Official guidance",
+    });
+    assert.equal(droppedSlug.slug, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
