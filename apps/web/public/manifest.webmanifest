@@ -25,10 +25,10 @@
       ]
     },
     {
-      "name": "Program details",
+      "name": "Browse programs",
       "short_name": "Programs",
-      "description": "Open the program detail view.",
-      "url": "/programs/detail/",
+      "description": "Browse the public benefits catalog.",
+      "url": "/#browse",
       "icons": [
         {
           "src": "/icon-192.png",
