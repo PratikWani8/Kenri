@@ -5,9 +5,12 @@ import { bytesToBase64, base64ToBytes } from './encoding.mjs';
 export const MIN_PBKDF2_ITERATIONS = 600_000;
 export const VAULT_VERSION_AAD = 2;
 export const VAULT_VERSION_DUAL = 3;
+export const VAULT_VERSION_DUAL_AAD = 4;
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
 const PRF_BYTES = 32;
+const DEK_BYTES = 32;
+const DUAL_DATA_AAD_DOMAIN = 'kenri-vault-dual-data';
 
 const subtle = () => globalThis.crypto.subtle;
 
@@ -202,9 +205,25 @@ export async function decryptVaultWithPRF(prfOutputBytes, envelope) {
   return JSON.parse(new TextDecoder().decode(plainBuf));
 }
 
-async function wrapRawDEK(wrappingKey, rawDEK, kdf, iterations, salt) {
+function buildDualDataAAD(version) {
+  const enc = new TextEncoder();
+  const parts = [
+    encodeLengthPrefixed(enc.encode(String(version))),
+    encodeLengthPrefixed(enc.encode(DUAL_DATA_AAD_DOMAIN)),
+  ];
+  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+async function wrapRawDEK(wrappingKey, rawDEK, kdf, iterations, salt, version = VAULT_VERSION_DUAL_AAD) {
   const nonce = globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
-  const aad = buildVaultAAD(VAULT_VERSION_DUAL, kdf, iterations, salt);
+  const aad = buildVaultAAD(version, kdf, iterations, salt);
   const wrapped = new Uint8Array(
     await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, wrappingKey, rawDEK),
   );
@@ -217,59 +236,86 @@ async function wrapRawDEK(wrappingKey, rawDEK, kdf, iterations, salt) {
   };
 }
 
-async function unwrapRawDEK(wrappingKey, slot, expectedKdf) {
+async function unwrapRawDEK(wrappingKey, slot, expectedKdf, version) {
   if (!slot || typeof slot !== 'object' || slot.kdf !== expectedKdf) {
     throw new Error('Invalid vault key slot.');
+  }
+  if (expectedKdf === 'HKDF-SHA256-PRF') {
+    if (slot.iterations !== 0) {
+      throw new Error('Invalid PRF slot iterations: must be 0.');
+    }
+  } else if (expectedKdf === 'PBKDF2-HMAC-SHA256') {
+    if (!Number.isInteger(slot.iterations) || slot.iterations < MIN_PBKDF2_ITERATIONS) {
+      throw new Error(`PBKDF2 iterations must be an integer >= ${MIN_PBKDF2_ITERATIONS}`);
+    }
   }
   const salt = decodeExactBase64(slot.salt, 'salt', SALT_BYTES);
   const nonce = decodeExactBase64(slot.nonce, 'nonce', NONCE_BYTES);
   const wrapped = decodeExactBase64(slot.wrapped_dek, 'wrapped_dek', null);
-  const aad = buildVaultAAD(VAULT_VERSION_DUAL, slot.kdf, slot.iterations, salt);
+  const aad = buildVaultAAD(version, slot.kdf, slot.iterations, salt);
   const rawBuf = await subtle().decrypt(
     { name: 'AES-GCM', iv: nonce, additionalData: aad },
     wrappingKey,
     wrapped,
   );
+  if (rawBuf.byteLength !== DEK_BYTES) {
+    throw new Error(`Invalid DEK length: expected ${DEK_BYTES} bytes.`);
+  }
   return new Uint8Array(rawBuf);
 }
 
-async function decryptDualData(rawDEK, data) {
+async function decryptDualData(rawDEK, data, version) {
   if (!data || typeof data !== 'object') {
     throw new Error('Invalid dual-slot vault data.');
   }
   const nonce = decodeExactBase64(data.nonce, 'nonce', NONCE_BYTES);
   const ciphertext = decodeExactBase64(data.ciphertext, 'ciphertext', null);
   const dek = await subtle().importKey('raw', rawDEK, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-  const plainBuf = await subtle().decrypt({ name: 'AES-GCM', iv: nonce }, dek, ciphertext);
+  const params = version === VAULT_VERSION_DUAL_AAD
+    ? { name: 'AES-GCM', iv: nonce, additionalData: buildDualDataAAD(version) }
+    : { name: 'AES-GCM', iv: nonce };
+  const plainBuf = await subtle().decrypt(params, dek, ciphertext);
   return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+
+function assertSupportedDualVersion(version) {
+  if (version !== VAULT_VERSION_DUAL && version !== VAULT_VERSION_DUAL_AAD) {
+    return false;
+  }
+  return true;
 }
 
 export async function encryptVaultDualSlot(profileObj, { passphrase, prfOutputBytes, iterations = MIN_PBKDF2_ITERATIONS } = {}) {
   if (!passphrase && !prfOutputBytes) {
     throw new Error('At least one wrapping slot (passphrase or prfOutputBytes) is required.');
   }
-  const rawDEK = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const version = VAULT_VERSION_DUAL_AAD;
+  const rawDEK = globalThis.crypto.getRandomValues(new Uint8Array(DEK_BYTES));
   const dek = await subtle().importKey('raw', rawDEK, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
   const dataNonce = globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
   const plaintext = new TextEncoder().encode(JSON.stringify(profileObj));
   const ciphertext = new Uint8Array(
-    await subtle().encrypt({ name: 'AES-GCM', iv: dataNonce }, dek, plaintext),
+    await subtle().encrypt(
+      { name: 'AES-GCM', iv: dataNonce, additionalData: buildDualDataAAD(version) },
+      dek,
+      plaintext,
+    ),
   );
 
   const slots = {};
   if (passphrase) {
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES));
     const key = await deriveVaultKey(passphrase, salt, iterations);
-    slots.passphrase = await wrapRawDEK(key, rawDEK, 'PBKDF2-HMAC-SHA256', iterations, salt);
+    slots.passphrase = await wrapRawDEK(key, rawDEK, 'PBKDF2-HMAC-SHA256', iterations, salt, version);
   }
   if (prfOutputBytes) {
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES));
     const key = await deriveVaultKeyFromPRF(prfOutputBytes, salt);
-    slots.prf = await wrapRawDEK(key, rawDEK, 'HKDF-SHA256-PRF', 0, salt);
+    slots.prf = await wrapRawDEK(key, rawDEK, 'HKDF-SHA256-PRF', 0, salt, version);
   }
 
   return {
-    version: VAULT_VERSION_DUAL,
+    version,
     data: {
       nonce: bytesToBase64(dataNonce),
       ciphertext: bytesToBase64(ciphertext),
@@ -279,23 +325,23 @@ export async function encryptVaultDualSlot(profileObj, { passphrase, prfOutputBy
 }
 
 export async function decryptVaultDualSlotWithPassphrase(passphrase, envelope) {
-  if (!envelope || envelope.version !== VAULT_VERSION_DUAL || !envelope.slots?.passphrase) {
+  if (!envelope || !assertSupportedDualVersion(envelope.version) || !envelope.slots?.passphrase) {
     throw new Error('Vault does not contain a valid passphrase slot.');
   }
   const slot = envelope.slots.passphrase;
   const salt = decodeExactBase64(slot.salt, 'salt', SALT_BYTES);
   const key = await deriveVaultKey(passphrase, salt, slot.iterations);
-  const rawDEK = await unwrapRawDEK(key, slot, 'PBKDF2-HMAC-SHA256');
-  return decryptDualData(rawDEK, envelope.data);
+  const rawDEK = await unwrapRawDEK(key, slot, 'PBKDF2-HMAC-SHA256', envelope.version);
+  return decryptDualData(rawDEK, envelope.data, envelope.version);
 }
 
 export async function decryptVaultDualSlotWithPRF(prfOutputBytes, envelope) {
-  if (!envelope || envelope.version !== VAULT_VERSION_DUAL || !envelope.slots?.prf) {
+  if (!envelope || !assertSupportedDualVersion(envelope.version) || !envelope.slots?.prf) {
     throw new Error('Vault does not contain a valid passkey PRF slot.');
   }
   const slot = envelope.slots.prf;
   const salt = decodeExactBase64(slot.salt, 'salt', SALT_BYTES);
   const key = await deriveVaultKeyFromPRF(prfOutputBytes, salt);
-  const rawDEK = await unwrapRawDEK(key, slot, 'HKDF-SHA256-PRF');
-  return decryptDualData(rawDEK, envelope.data);
+  const rawDEK = await unwrapRawDEK(key, slot, 'HKDF-SHA256-PRF', envelope.version);
+  return decryptDualData(rawDEK, envelope.data, envelope.version);
 }

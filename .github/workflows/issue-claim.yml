@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      contents: write
+      contents: read
     steps:
       - name: Handle /claim, /unclaim, and /status
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
@@ -98,6 +98,17 @@ jobs:
             }
 
             // /claim or /assign
+            const issueLabels = (context.payload.issue.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+            if (issueLabels.includes('status/needs-triage') || (!issueLabels.includes('status/ready') && !issueLabels.includes('wocs'))) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                body: `@${actor} This issue is waiting for maintainer triage/labels and cannot be claimed yet.`
+              });
+              return;
+            }
+
             if (assignees.length > 0) {
               const names = assignees.map(a => `@${a.login}`).join(', ');
               await github.rest.issues.createComment({
@@ -123,11 +134,33 @@ jobs:
             const openIssuesOnly = await getOpenAssignedIssues(actor);
             if (openIssuesOnly.length >= 2) {
               const list = openIssuesOnly.map(i => `#${i.number}`).join(', ');
+              const marker = `<!-- kenri-claim-limit:${actor.toLowerCase()} -->`;
+              const sinceIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+              const recentComments = await github.rest.issues.listCommentsForRepo({
+                owner,
+                repo,
+                since: sinceIso,
+                sort: 'created',
+                direction: 'desc',
+                per_page: 50
+              });
+              const alreadyNotifiedRecently = recentComments.data.some(
+                c => (c.body || '').includes(marker)
+              );
+              if (alreadyNotifiedRecently) {
+                await github.rest.reactions.createForIssueComment({
+                  owner,
+                  repo,
+                  comment_id: context.payload.comment.id,
+                  content: 'eyes'
+                });
+                return;
+              }
               await github.rest.issues.createComment({
                 owner,
                 repo,
                 issue_number: issueNumber,
-                body: `@${actor} You already have **${openIssuesOnly.length}** open assigned issues (${list}). Contributors can hold at most **2 open issues** at a time — finish one or comment \`/unclaim\` on an existing issue first.`
+                body: `${marker}\n@${actor} You already have **${openIssuesOnly.length}** open assigned issues (${list}). Contributors can hold at most **2 open issues** at a time — finish one or comment \`/unclaim\` on an existing issue first.`
               });
               return;
             }

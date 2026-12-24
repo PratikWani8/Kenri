@@ -13,32 +13,34 @@ import {
 import {
   serializeEligibilityReceipt, parseEligibilityReceipt,
 } from "../../../../../../packages/packet/eligibility_receipt.mjs";
+import { useI18n } from "../../locale-provider";
 
 function downloadReceipt(json: string) {
   triggerBlobDownload("kenri-eligibility-receipt.json", "application/json", json);
 }
 
 export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [receiptJson, setReceiptJson] = useState("");
   const [signerKey, setSignerKey] = useState("");
   const [trustedKey, setTrustedKey] = useState("");
-  const [message, setMessage] = useState("");
-  const [verification, setVerification] = useState("");
+  const [messageKey, setMessageKey] = useState("");
+  const [verificationKey, setVerificationKey] = useState("");
   const [caseworkerKey, setCaseworkerKey] = useState("");
   const [encryptedPayload, setEncryptedPayload] = useState("");
-  const [shareMessage, setShareMessage] = useState("");
+  const [shareMessageKey, setShareMessageKey] = useState("");
   const encryptRevision = useRef(0);
 
   function invalidateEncryptedPayload() {
     encryptRevision.current += 1;
     setEncryptedPayload("");
-    setShareMessage("");
+    setShareMessageKey("");
   }
 
   async function exportReceipt() {
     setBusy(true);
-    setMessage("");
+    setMessageKey("");
     invalidateEncryptedPayload();
     try {
       // Ephemeral, non-extractable private key stays inside this browser tab.
@@ -50,9 +52,9 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
       setReceiptJson(json);
       setSignerKey(JSON.stringify(publicJwk));
       downloadReceipt(json);
-      setMessage("Answer-free receipt downloaded. Share the public key through an independently trusted channel.");
+      setMessageKey("receipt.exported_msg");
     } catch {
-      setMessage("Could not create a signed receipt on this device.");
+      setMessageKey("receipt.export_failed");
     } finally {
       setBusy(false);
     }
@@ -60,21 +62,21 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
 
   async function verify() {
     setBusy(true);
-    setVerification("");
+    setVerificationKey("");
     try {
       const { receipt, publicKey } = parseEligibilityReceipt(receiptJson);
       const key = trustedKey.trim() ? JSON.parse(trustedKey) as JsonWebKey : publicKey;
       const imported = await importReceiptPublicKeyJwk(key);
       const valid = await verifyEligibilityReceipt(imported, receipt);
       if (!valid) {
-        setVerification("Invalid signature, altered fields, or public-key mismatch.");
+        setVerificationKey("receipt.verify_invalid");
       } else if (trustedKey.trim()) {
-        setVerification("Signature valid against the supplied trusted public key. This verifies integrity, not agency approval or eligibility.");
+        setVerificationKey("receipt.verify_trusted_ok");
       } else {
-        setVerification("Signature mathematically valid with the embedded key only. Signer identity is NOT trusted; independently verify the public key.");
+        setVerificationKey("receipt.verify_embedded_ok");
       }
     } catch {
-      setVerification("Invalid receipt or public-key JSON.");
+      setVerificationKey("receipt.verify_parse_failed");
     } finally {
       setBusy(false);
     }
@@ -83,27 +85,27 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
   async function copyReceipt() {
     try {
       await navigator.clipboard.writeText(receiptJson);
-      setMessage("Receipt JSON copied for offline transfer or QR encoding.");
+      setMessageKey("receipt.copied_msg");
     } catch {
-      setMessage("Clipboard unavailable. Copy the JSON from the field below.");
+      setMessageKey("receipt.copy_failed");
     }
   }
 
   function onReceiptChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setReceiptJson(event.target.value);
-    setVerification("");
+    setVerificationKey("");
     invalidateEncryptedPayload();
   }
 
   async function encryptForCaseworker() {
     const revision = ++encryptRevision.current;
     setBusy(true);
-    setShareMessage("");
+    setShareMessageKey("");
     setEncryptedPayload("");
     try {
       const trimmed = caseworkerKey.trim();
       if (!trimmed) {
-        setShareMessage("Paste the caseworker's ECDH P-256 public key (JWK).");
+        setShareMessageKey("receipt.caseworker_key_missing");
         return;
       }
       const jwk = JSON.parse(trimmed) as JsonWebKey;
@@ -126,12 +128,12 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
         return;
       }
       setEncryptedPayload(JSON.stringify(envelope, null, 2));
-      setShareMessage("Receipt encrypted locally for the caseworker. It has not been uploaded anywhere.");
+      setShareMessageKey("receipt.encrypted_ok");
     } catch {
       if (revision !== encryptRevision.current) {
         return;
       }
-      setShareMessage("Could not encrypt receipt. Check that the caseworker key is a valid ECDH P-256 public key (JWK).");
+      setShareMessageKey("receipt.encrypt_failed");
     } finally {
       setBusy(false);
     }
@@ -140,9 +142,9 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
   async function copyEncrypted() {
     try {
       await navigator.clipboard.writeText(encryptedPayload);
-      setShareMessage("Encrypted payload copied. Share it separately with your caseworker.");
+      setShareMessageKey("receipt.encrypted_copied");
     } catch {
-      setShareMessage("Clipboard unavailable. Copy the encrypted JSON from the field below.");
+      setShareMessageKey("receipt.copy_failed");
     }
   }
 
@@ -152,38 +154,38 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
 
   return (
     <details className="panel">
-      <summary>Answer-free eligibility receipt (optional)</summary>
-      <p className="muted">Only the scheme, rule version, two digests, outcome, and date are signed. No personal answers are exported. The signature is generated on your device; it does not certify a government decision.</p>
+      <summary>{t("receipt.summary")}</summary>
+      <p className="muted">{t("receipt.description")}</p>
       <div className="actions">
-        <button type="button" className="secondary" disabled={busy} onClick={() => void exportReceipt()}>Export answer-free receipt</button>
-        <button type="button" className="secondary" disabled={!receiptJson || busy} onClick={() => void copyReceipt()}>Copy JSON for offline QR</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void exportReceipt()}>{t("receipt.export")}</button>
+        <button type="button" className="secondary" disabled={!receiptJson || busy} onClick={() => void copyReceipt()}>{t("receipt.copy_qr")}</button>
       </div>
       {signerKey && (
         <details>
-          <summary>View signing public key (JWK)</summary>
-          <p className="muted">Verify this key independently before treating a signature as trusted.</p>
-          <textarea aria-label="Signing public key" readOnly value={signerKey} rows={3} />
+          <summary>{t("receipt.view_key")}</summary>
+          <p className="muted">{t("receipt.verify_key_note")}</p>
+          <textarea aria-label={t("receipt.view_key")} readOnly value={signerKey} rows={3} />
         </details>
       )}
-      <p role="status">{message}</p>
-      <h3>Verify receipt offline</h3>
-      <p className="muted">Paste downloaded receipt JSON or scan QR-encoded JSON. No network request is made. Provide a known trusted public key to authenticate the signer, rather than trusting the key packaged with the receipt.</p>
+      <p role="status">{messageKey ? t(messageKey) : ""}</p>
+      <h3>{t("receipt.verify_heading")}</h3>
+      <p className="muted">{t("receipt.verify_description")}</p>
       <label className="question">
-        Receipt JSON
+        {t("receipt.json_label")}
         <textarea value={receiptJson} onChange={onReceiptChange} rows={5} autoComplete="off" />
       </label>
       <label className="question">
-        Independently trusted public key (JWK, optional)
+        {t("receipt.trusted_key_label")}
         <textarea value={trustedKey} onChange={(event) => setTrustedKey(event.target.value)} rows={3} autoComplete="off" />
       </label>
       <div className="actions">
-        <button type="button" className="secondary" disabled={busy || !receiptJson.trim()} onClick={() => void verify()}>Verify receipt</button>
+        <button type="button" className="secondary" disabled={busy || !receiptJson.trim()} onClick={() => void verify()}>{t("receipt.verify_button")}</button>
       </div>
-      <p role="status">{verification}</p>
-      <h3>Encrypt receipt for caseworker</h3>
-      <p className="muted">Optional local handoff. The receipt is encrypted in this browser using a fresh ephemeral ECDH P-256 key and is never uploaded to Kenri. Only the caseworker holding the matching private key can decrypt it.</p>
+      <p role="status">{verificationKey ? t(verificationKey) : ""}</p>
+      <h3>{t("receipt.encrypt_heading")}</h3>
+      <p className="muted">{t("receipt.encrypt_description")}</p>
       <label className="question">
-        Caseworker public key (ECDH P-256 JWK)
+        {t("receipt.caseworker_key_label")}
         <textarea
           value={caseworkerKey}
           onChange={(event) => {
@@ -196,22 +198,22 @@ export function EligibilityReceiptPanel({ decision }: { decision: WasmDecision }
       </label>
       <div className="actions">
         <button type="button" className="secondary" disabled={busy || !caseworkerKey.trim()} onClick={() => void encryptForCaseworker()}>
-          Encrypt receipt for caseworker
+          {t("receipt.encrypt_button")}
         </button>
         <button type="button" className="secondary" disabled={!encryptedPayload || busy} onClick={() => void copyEncrypted()}>
-          Copy encrypted JSON
+          {t("receipt.copy_encrypted")}
         </button>
         <button type="button" className="secondary" disabled={!encryptedPayload || busy} onClick={downloadEncrypted}>
-          Download encrypted JSON
+          {t("receipt.download_encrypted")}
         </button>
       </div>
       {encryptedPayload && (
         <label className="question">
-          Encrypted receipt envelope
-          <textarea aria-label="Encrypted receipt envelope" readOnly value={encryptedPayload} rows={6} />
+          {t("receipt.encrypted_label")}
+          <textarea aria-label={t("receipt.encrypted_label")} readOnly value={encryptedPayload} rows={6} />
         </label>
       )}
-      <p role="status">{shareMessage}</p>
+      <p role="status">{shareMessageKey ? t(shareMessageKey) : ""}</p>
     </details>
   );
 }

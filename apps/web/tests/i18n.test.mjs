@@ -173,3 +173,32 @@ test("web app integrates LocaleProvider, LocaleSwitcher, and logical CSS", () =>
   assert.match(css, /inset-inline-start:/);
   assert.match(css, /text-align:\s*start;/);
 });
+
+test("all five locale dictionaries have complete non-empty parity and citizen UI uses useI18n", () => {
+  const enKeys = Object.keys(LOCALE_DICTIONARIES.en).sort();
+  assert.ok(enKeys.length >= 260, `expected expanded i18n dictionary, got ${enKeys.length} keys`);
+
+  for (const locale of SUPPORTED_LOCALES) {
+    const dict = LOCALE_DICTIONARIES[locale];
+    const keys = Object.keys(dict).sort();
+    assert.deepEqual(keys, enKeys, `${locale} keyset drifted from en`);
+    for (const key of enKeys) {
+      assert.equal(typeof dict[key], "string", `${locale}:${key} must be a string`);
+      assert.ok(dict[key].trim().length > 0, `${locale}:${key} must not be empty`);
+    }
+  }
+
+  const localizedFiles = [
+    "apps/web/src/app/home-content.tsx",
+    "apps/web/src/app/catalog.tsx",
+    "apps/web/src/app/not-found.tsx",
+    "apps/web/src/app/programs/detail/page.tsx",
+    "apps/web/src/app/programs/detail/eligibility-check.tsx",
+    "apps/web/src/app/programs/detail/vault-panel.tsx",
+    "apps/web/src/app/programs/detail/eligibility-receipt-panel.tsx",
+  ];
+  for (const file of localizedFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.match(src, /useI18n\(/, `${file} should call useI18n()`);
+  }
+});

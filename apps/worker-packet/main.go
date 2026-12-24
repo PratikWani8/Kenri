@@ -131,11 +131,16 @@ func BuildTemplateIndex(templateRoot string) (*TemplateIndex, error) {
 		if !strings.EqualFold(filepath.Ext(path), ".json") {
 			return nil
 		}
-		tpl, err := readTemplateFile(path)
+		safePath, ok := indexableTemplatePath(rootReal, path, d)
+		if !ok {
+			log.Printf("worker-packet: skipping template %s: not a regular file inside the template root", filepath.Base(path))
+			return nil
+		}
+		tpl, err := readTemplateFile(safePath)
 		if err != nil {
 			return fmt.Errorf("load template %s: %w", filepath.Base(path), err)
 		}
-		entries[path] = tpl
+		entries[safePath] = tpl
 		return nil
 	})
 	if err != nil {
@@ -146,6 +151,27 @@ func BuildTemplateIndex(templateRoot string) (*TemplateIndex, error) {
 		rootReal: rootReal,
 		entries:  entries,
 	}, nil
+}
+
+// indexableTemplatePath applies the same jail as ResolveTemplatePath to an entry
+// found by the startup walk. WalkDir does not follow symlinks, but opening a
+// symlinked file would, so a symlink is resolved first and skipped unless its
+// target is a regular file inside rootReal; the template is then cached under
+// that resolved path, which is the key Lookup uses. Other non-regular files
+// (FIFOs, devices, sockets) are skipped so they are never opened.
+func indexableTemplatePath(rootReal, path string, d fs.DirEntry) (string, bool) {
+	if d.Type()&fs.ModeSymlink == 0 {
+		return path, d.Type().IsRegular()
+	}
+	targetReal, err := filepath.EvalSymlinks(path)
+	if err != nil || !isWithinRoot(rootReal, targetReal) {
+		return "", false
+	}
+	info, err := os.Stat(targetReal)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return targetReal, true
 }
 
 // Count returns the number of cached templates safely.
@@ -211,6 +237,17 @@ func readTemplateFile(safePath string) (FormTemplate, error) {
 	}
 	if tpl.Fields == nil {
 		return FormTemplate{}, errors.New("template missing fields")
+	}
+	if strings.TrimSpace(tpl.SchemeID) == "" {
+		return FormTemplate{}, errors.New("template missing scheme_id")
+	}
+	if strings.TrimSpace(tpl.Version) == "" {
+		return FormTemplate{}, errors.New("template missing version")
+	}
+	for name, spec := range tpl.Fields {
+		if strings.TrimSpace(spec.From) == "" {
+			return FormTemplate{}, fmt.Errorf("template field %q missing source key", name)
+		}
 	}
 	return tpl, nil
 }

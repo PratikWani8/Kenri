@@ -48,21 +48,38 @@ jobs:
           set -o pipefail
           mkdir -p .monitor-cache
           status=0
-          output_file=".monitor-cache/report.txt"
+          output_file=".monitor-cache/report.json"
+          stderr_file=".monitor-cache/report.stderr.txt"
           if [ -n "$MONITOR_ALLOWED_HOSTS" ]; then
-            go run ./apps/monitor/cmd/monitor --live --fail-on-alerts --allowed-hosts "$MONITOR_ALLOWED_HOSTS" --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
+            go run ./apps/monitor/cmd/monitor --live --json --fail-on-alerts --allowed-hosts "$MONITOR_ALLOWED_HOSTS" --state "$MONITOR_STATE_PATH" > "$output_file" 2> "$stderr_file" || status=$?
           else
-            go run ./apps/monitor/cmd/monitor --fail-on-alerts --state "$MONITOR_STATE_PATH" > "$output_file" 2>&1 || status=$?
+            go run ./apps/monitor/cmd/monitor --json --fail-on-alerts --state "$MONITOR_STATE_PATH" > "$output_file" 2> "$stderr_file" || status=$?
           fi
           {
             echo "## Live program freshness monitor"
             echo ""
-            echo '~~~text'
-            cat "$output_file"
-            echo '~~~'
+            if [ -s "$output_file" ]; then
+              echo '~~~json'
+              cat "$output_file"
+              echo '~~~'
+            fi
+            if [ -s "$stderr_file" ]; then
+              echo ""
+              echo '~~~text'
+              cat "$stderr_file"
+              echo '~~~'
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "exit_code=$status" >> "$GITHUB_OUTPUT"
           exit 0
+      - name: Upload JSON freshness report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: freshness-report
+          path: .monitor-cache/report.json
+          retention-days: 14
+          if-no-files-found: warn
       - name: Create or update deduplicated freshness tracking issue
         if: always()
         shell: bash
@@ -78,9 +95,17 @@ jobs:
               echo "$marker"
               echo "Automated freshness monitor detected source drift, review_by alerts, or check errors."
               echo ""
-              echo '~~~text'
-              cat .monitor-cache/report.txt
-              echo '~~~'
+              if [ -s .monitor-cache/report.json ]; then
+                echo '~~~json'
+                cat .monitor-cache/report.json
+                echo '~~~'
+              fi
+              if [ -s .monitor-cache/report.stderr.txt ]; then
+                echo ""
+                echo '~~~text'
+                cat .monitor-cache/report.stderr.txt
+                echo '~~~'
+              fi
             } > "$body_file"
             if [ -n "$existing" ]; then
               gh issue edit "$existing" --body-file "$body_file"

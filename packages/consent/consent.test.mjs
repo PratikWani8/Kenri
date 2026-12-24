@@ -11,6 +11,7 @@ import {
   decryptVaultDualSlotWithPRF,
   VAULT_VERSION_AAD,
   VAULT_VERSION_DUAL,
+  VAULT_VERSION_DUAL_AAD,
   MIN_PBKDF2_ITERATIONS,
 } from './vault.mjs';
 import { generateReceiptKeyPair, signReceipt, verifyReceipt, importReceiptPublicKeyJwk } from './receipts.mjs';
@@ -368,7 +369,7 @@ test('dual-slot vault protects one DEK with independent passphrase and PRF slots
     passphrase: 'correct-horse-battery-staple',
     prfOutputBytes: prf,
   });
-  assert.equal(env.version, VAULT_VERSION_DUAL);
+  assert.equal(env.version, VAULT_VERSION_DUAL_AAD);
   assert.deepEqual(await decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', env), profile);
   assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, env), profile);
 
@@ -381,6 +382,102 @@ test('dual-slot vault protects one DEK with independent passphrase and PRF slots
   const corruptPass = { ...env, slots: { ...env.slots, passphrase: { ...env.slots.passphrase, wrapped_dek: btoa('bad') } } };
   assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, corruptPass), profile);
   await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', corruptPass));
+
+  // Tampering envelope version (4 -> 3) must fail AAD check on both slot and data ciphertext.
+  await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, { ...env, version: VAULT_VERSION_DUAL }));
+  await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', { ...env, version: VAULT_VERSION_DUAL }));
+
+  // Tampering data ciphertext must fail decryption.
+  const rawCt = Uint8Array.from(atob(env.data.ciphertext), (c) => c.charCodeAt(0));
+  rawCt[0] ^= 0xff;
+  const tamperedCt = { ...env, data: { ...env.data, ciphertext: btoa(String.fromCharCode(...rawCt)) } };
+  await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, tamperedCt));
+  await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', tamperedCt));
+
+  // PRF slot iterations must strictly be 0.
+  for (const badIter of [1, MIN_PBKDF2_ITERATIONS, '0', null, undefined]) {
+    const badSlot = { ...env, slots: { ...env.slots, prf: { ...env.slots.prf, iterations: badIter } } };
+    await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, badSlot), /Invalid PRF slot iterations/);
+  }
+});
+
+test('dual-slot vault v4 binds data AAD, validates DEK length, and stays compatible with legacy v3 (#294)', async () => {
+  const subtle = globalThis.crypto.subtle;
+  const enc = new TextEncoder();
+  const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const lp = (bytes) => {
+    const out = new Uint8Array(4 + bytes.byteLength);
+    new DataView(out.buffer).setUint32(0, bytes.byteLength, false);
+    out.set(bytes, 4);
+    return out;
+  };
+  const slotAad = (version, kdf, iterations, saltBytes) => {
+    const parts = [lp(enc.encode(String(version))), lp(enc.encode(kdf)), lp(enc.encode(String(iterations))), lp(saltBytes)];
+    const out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0));
+    let off = 0;
+    for (const p of parts) { out.set(p, off); off += p.byteLength; }
+    return out;
+  };
+
+  const prf = new Uint8Array(32).fill(11);
+  const profile = { dob: '2005-03-02', legacy: true };
+
+  // Build a legacy v3 dual-slot envelope (no AAD on data.ciphertext).
+  const rawDEK = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const dek = await subtle.importKey('raw', rawDEK, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const dataNonce = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const dataCt = await subtle.encrypt({ name: 'AES-GCM', iv: dataNonce }, dek, enc.encode(JSON.stringify(profile)));
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const wrapNonce = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const wrapKey = await deriveVaultKeyFromPRF(prf, salt);
+  const wrappedDek = await subtle.encrypt(
+    { name: 'AES-GCM', iv: wrapNonce, additionalData: slotAad(VAULT_VERSION_DUAL, 'HKDF-SHA256-PRF', 0, salt) },
+    wrapKey,
+    rawDEK,
+  );
+  const legacyV3 = {
+    version: VAULT_VERSION_DUAL,
+    data: { nonce: b64(dataNonce), ciphertext: b64(dataCt) },
+    slots: { prf: { kdf: 'HKDF-SHA256-PRF', iterations: 0, salt: b64(salt), nonce: b64(wrapNonce), wrapped_dek: b64(wrappedDek) } },
+  };
+  assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, legacyV3), profile);
+
+  // A v4 envelope whose data.ciphertext was encrypted WITHOUT AAD must fail (proves AAD is enforced on v4).
+  const wrapNonce4 = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const wrappedDek4 = await subtle.encrypt(
+    { name: 'AES-GCM', iv: wrapNonce4, additionalData: slotAad(VAULT_VERSION_DUAL_AAD, 'HKDF-SHA256-PRF', 0, salt) },
+    wrapKey,
+    rawDEK,
+  );
+  const v4MissingDataAad = {
+    version: VAULT_VERSION_DUAL_AAD,
+    data: { nonce: b64(dataNonce), ciphertext: b64(dataCt) },
+    slots: { prf: { kdf: 'HKDF-SHA256-PRF', iterations: 0, salt: b64(salt), nonce: b64(wrapNonce4), wrapped_dek: b64(wrappedDek4) } },
+  };
+  await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, v4MissingDataAad));
+
+  // A v4 wrapped DEK of wrong length (16 bytes instead of 32 bytes) must be rejected in unwrapRawDEK.
+  const shortDEK = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const wrapNonceShort = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const wrappedShort = await subtle.encrypt(
+    { name: 'AES-GCM', iv: wrapNonceShort, additionalData: slotAad(VAULT_VERSION_DUAL_AAD, 'HKDF-SHA256-PRF', 0, salt) },
+    wrapKey,
+    shortDEK,
+  );
+  const badDekLenEnv = {
+    version: VAULT_VERSION_DUAL_AAD,
+    data: { nonce: b64(dataNonce), ciphertext: b64(dataCt) },
+    slots: { prf: { kdf: 'HKDF-SHA256-PRF', iterations: 0, salt: b64(salt), nonce: b64(wrapNonceShort), wrapped_dek: b64(wrappedShort) } },
+  };
+  await assert.rejects(() => decryptVaultDualSlotWithPRF(prf, badDekLenEnv), /Invalid DEK length: expected 32 bytes/);
+
+  // PBKDF2 slot with iterations below MIN_PBKDF2_ITERATIONS must be rejected.
+  const v4Env = await encryptVaultDualSlot(profile, { passphrase: 'correct-horse-battery-staple' });
+  const lowIterEnv = {
+    ...v4Env,
+    slots: { passphrase: { ...v4Env.slots.passphrase, iterations: MIN_PBKDF2_ITERATIONS - 1 } },
+  };
+  await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', lowIterEnv), /PBKDF2 iterations/);
 });
 
 test('importReceiptPublicKeyJwk rejects a private JWK', async () => {

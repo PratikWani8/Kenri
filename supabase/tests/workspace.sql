@@ -462,15 +462,107 @@ begin
   summary := public.workspace_editorial_summary();
   if coalesce((summary->>'live_total')::int, 0) <> 1
     or coalesce((summary->>'awaiting_review')::int, -1) <> 0
+    or coalesce((summary->>'overdue_count')::int, -1) <> 0
+    or coalesce((summary->>'missing_review_count')::int, -1) <> 0
     or jsonb_array_length(summary->'by_region') <> 1
     or jsonb_array_length(summary->'by_category') <> 1
     or jsonb_array_length(summary->'approaching_review') <> 1
     or summary->'approaching_review'->0->>'review_by' is distinct from due_soon then
     raise exception 'Unexpected workspace_editorial_summary output: %', summary;
   end if;
+  -- Verify overdue_count and missing_review_count metrics separately.
+  declare
+    overdue_id uuid;
+    missing_id uuid;
+    past_due text := to_char(((now() at time zone 'utc')::date - 5), 'YYYY-MM-DD');
+  begin
+    perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+    overdue_id := (public.workspace_save_spec(
+      null, null,
+      'Overdue Review Fixture', 'United Kingdom', 'Health', 'NHS',
+      'Fixture verifying overdue_count in editorial summary.',
+      'https://www.gov.uk/overdue-fixture',
+      'Synthetic official guidance link for overdue fixture.',
+      'overdue-review-fixture', '{}'::jsonb,
+      jsonb_build_object('id', 'uk.gov.overdue_test', 'provenance', jsonb_build_object('review_by', past_due))
+    )).id;
+    perform public.workspace_transition(overdue_id, 1, 'submit', '');
+    missing_id := (public.workspace_save_spec(
+      null, null,
+      'Missing Review Fixture', 'United Kingdom', 'Health', 'NHS',
+      'Fixture verifying missing_review_count in editorial summary.',
+      'https://www.gov.uk/missing-review-fixture',
+      'Synthetic official guidance link for missing review fixture.',
+      'missing-review-fixture', '{}'::jsonb,
+      jsonb_build_object('id', 'uk.gov.missing_review_test')
+    )).id;
+    perform public.workspace_transition(missing_id, 1, 'submit', '');
+
+    perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',true);
+    perform public.workspace_transition(overdue_id, 2, 'approve', 'Approve overdue fixture.');
+    perform public.workspace_transition(overdue_id, 3, 'publish', 'Publish overdue fixture.');
+    perform public.workspace_transition(missing_id, 2, 'approve', 'Approve missing review fixture.');
+    perform public.workspace_transition(missing_id, 3, 'publish', 'Publish missing review fixture.');
+
+    perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',true);
+    summary := public.workspace_editorial_summary();
+    if coalesce((summary->>'live_total')::int, 0) <> 3
+      or coalesce((summary->>'overdue_count')::int, -1) <> 1
+      or coalesce((summary->>'missing_review_count')::int, -1) <> 1 then
+      raise exception 'Unexpected overdue/missing counts in workspace_editorial_summary: %', summary;
+    end if;
+
+    perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',true);
+    perform public.workspace_transition(overdue_id, 4, 'withdraw', 'Clean up overdue fixture.');
+    perform public.workspace_transition(missing_id, 4, 'withdraw', 'Clean up missing review fixture.');
+  end;
   perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',true);
   perform public.workspace_transition(fresh_id, 4, 'withdraw', 'Clean up freshness fixture.');
 end $$;
+-- Verify workspace_legacy_repairs immutability triggers (UPDATE, DELETE, TRUNCATE).
+reset role;
+do $$
+declare
+  repair_id bigint;
+  rejected boolean;
+begin
+  insert into public.workspace_legacy_repairs
+    (table_name, row_id, column_name, legacy_value, repaired_value, repair_reason)
+  values
+    ('workspace_proposals', '99999999-0000-4000-8000-000000000099', 'slug', '"Bad"', '"bad"', 'immutability test')
+  returning id into repair_id;
+
+  rejected := false;
+  begin
+    update public.workspace_legacy_repairs set repair_reason = 'tampered' where id = repair_id;
+  exception when raise_exception then
+    rejected := sqlerrm like '%append-only%';
+  end;
+  if not rejected then
+    raise exception 'workspace_legacy_repairs allowed UPDATE or failed for wrong reason';
+  end if;
+
+  rejected := false;
+  begin
+    delete from public.workspace_legacy_repairs where id = repair_id;
+  exception when raise_exception then
+    rejected := sqlerrm like '%append-only%';
+  end;
+  if not rejected then
+    raise exception 'workspace_legacy_repairs allowed DELETE or failed for wrong reason';
+  end if;
+
+  rejected := false;
+  begin
+    truncate table public.workspace_legacy_repairs;
+  exception when raise_exception then
+    rejected := sqlerrm like '%append-only%';
+  end;
+  if not rejected then
+    raise exception 'workspace_legacy_repairs allowed TRUNCATE or failed for wrong reason';
+  end if;
+end $$;
+set local role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
 do $$
 begin

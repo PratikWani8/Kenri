@@ -45,34 +45,168 @@ declare global {
   }
 }
 
-let wasmReady: Promise<boolean> | null = null;
+export type WasmFailureReason =
+  | "ssr"
+  | "missing_go_runtime"
+  | "network"
+  | "mime"
+  | "integrity"
+  | "instantiate"
+  | "missing_entrypoint";
+
+export interface WasmLoadResult {
+  ok: boolean;
+  reason?: WasmFailureReason;
+  detail?: string;
+}
+
+export interface WasmLoadOptions {
+  expectedSha256?: string;
+  fetchImpl?: typeof fetch;
+}
+
+let wasmLoadPromise: Promise<WasmLoadResult> | null = null;
+let lastWasmLoadResult: WasmLoadResult | null = null;
+
+function readConfiguredWasmSha256(options?: WasmLoadOptions): string | undefined {
+  const explicit = options?.expectedSha256?.trim();
+  if (explicit) return explicit.toLowerCase();
+  const envVal =
+    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_KENRI_WASM_SHA256?.trim() : undefined;
+  return envVal ? envVal.toLowerCase() : undefined;
+}
+
+async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Returns the most recent loadWasmEngine() result, if any. */
+export function getLastWasmLoadResult(): WasmLoadResult | null {
+  return lastWasmLoadResult;
+}
+
+/**
+ * Lazy-loads kenri.wasm on demand (ADR-0001/ADR-0002) and returns a structured
+ * outcome distinguishing network, MIME, integrity, runtime, and instantiation failures.
+ */
+export async function loadWasmEngine(options?: WasmLoadOptions): Promise<WasmLoadResult> {
+  if (typeof window === "undefined") {
+    return { ok: false, reason: "ssr", detail: "WASM engine is only available in the browser." };
+  }
+  if (typeof window.kenriEvaluate === "function") {
+    const ok: WasmLoadResult = { ok: true };
+    lastWasmLoadResult = ok;
+    return ok;
+  }
+
+  const useCache = !options?.fetchImpl && options?.expectedSha256 === undefined;
+  if (useCache && wasmLoadPromise) return wasmLoadPromise;
+
+  const attempt = (async (): Promise<WasmLoadResult> => {
+    if (!window.Go) {
+      return {
+        ok: false,
+        reason: "missing_go_runtime",
+        detail: "Go WASM runtime (wasm_exec.js) is not loaded.",
+      };
+    }
+
+    const fetchFn = options?.fetchImpl ?? fetch;
+    let resp: Response;
+    try {
+      resp = await fetchFn("/kenri.wasm");
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "network",
+        detail: err instanceof Error ? err.message : "Failed to fetch /kenri.wasm.",
+      };
+    }
+    if (!resp.ok) {
+      return {
+        ok: false,
+        reason: "network",
+        detail: `/kenri.wasm returned HTTP ${resp.status}.`,
+      };
+    }
+
+    const contentType = resp.headers?.get("content-type")?.trim().toLowerCase() ?? "";
+    if (contentType && !contentType.includes("application/wasm")) {
+      return {
+        ok: false,
+        reason: "mime",
+        detail: `Unexpected Content-Type for /kenri.wasm: ${contentType}.`,
+      };
+    }
+
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await resp.arrayBuffer();
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "network",
+        detail: err instanceof Error ? err.message : "Failed to read /kenri.wasm body.",
+      };
+    }
+
+    const expectedSha256 = readConfiguredWasmSha256(options);
+    if (expectedSha256) {
+      if (!/^[0-9a-f]{64}$/.test(expectedSha256)) {
+        return {
+          ok: false,
+          reason: "integrity",
+          detail: "Configured WASM SHA-256 digest is not a valid 64-character hex string.",
+        };
+      }
+      const actualSha256 = await computeSha256Hex(bytes);
+      if (actualSha256 !== expectedSha256) {
+        return {
+          ok: false,
+          reason: "integrity",
+          detail: `SHA-256 mismatch for /kenri.wasm: expected ${expectedSha256}, got ${actualSha256}.`,
+        };
+      }
+    }
+
+    try {
+      const go = new window.Go();
+      const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
+      void go.run(instance);
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "instantiate",
+        detail: err instanceof Error ? err.message : "Failed to instantiate /kenri.wasm.",
+      };
+    }
+
+    if (typeof window.kenriEvaluate !== "function") {
+      return {
+        ok: false,
+        reason: "missing_entrypoint",
+        detail: "kenri.wasm loaded but did not register window.kenriEvaluate.",
+      };
+    }
+    return { ok: true };
+  })();
+
+  if (useCache) wasmLoadPromise = attempt;
+  const result = await attempt;
+  lastWasmLoadResult = result;
+  if (useCache && !result.ok) wasmLoadPromise = null;
+  return result;
+}
 
 /**
  * Lazy-loads kenri.wasm on demand (ADR-0001/ADR-0002). Returns false if WASM
- * assets are unavailable so callers can show an explicit error.
+ * assets are unavailable so callers can inspect getLastWasmLoadResult() or
+ * call loadWasmEngine() directly for structured failure reasons.
  */
-export async function ensureWasmEngine(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  if (typeof window.kenriEvaluate === "function") return true;
-  if (wasmReady) return wasmReady;
-
-  wasmReady = (async () => {
-    try {
-      if (!window.Go) return false;
-      const go = new window.Go();
-      const resp = await fetch("/kenri.wasm");
-      if (!resp.ok) return false;
-      const bytes = await resp.arrayBuffer();
-      const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
-      void go.run(instance);
-      return typeof window.kenriEvaluate === "function";
-    } catch {
-      return false;
-    }
-  })();
-  const ready = await wasmReady;
-  if (!ready) wasmReady = null;
-  return ready;
+export async function ensureWasmEngine(options?: WasmLoadOptions): Promise<boolean> {
+  const result = await loadWasmEngine(options);
+  return result.ok;
 }
 
 /**

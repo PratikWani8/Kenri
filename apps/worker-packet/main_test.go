@@ -381,3 +381,91 @@ func FuzzResolveTemplatePath(f *testing.F) {
 		}
 	})
 }
+
+func TestBuildTemplateIndexSymlinkJail(t *testing.T) {
+	const validTemplate = `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":"a","required":true}}}`
+
+	t.Run("skips symlink to outside file without reading it", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		writeFile(t, filepath.Join(root, "real.json"), validTemplate)
+		// Invalid JSON outside the root: reading it would make the walk fail.
+		outsideFile := filepath.Join(outside, "secret.json")
+		writeFile(t, outsideFile, `not json`)
+		trySymlink(t, outsideFile, filepath.Join(root, "escape.json"))
+
+		idx, err := BuildTemplateIndex(root)
+		if err != nil {
+			t.Fatalf("expected escaping symlink to be skipped, got %v", err)
+		}
+		if idx.Count() != 1 {
+			t.Fatalf("expected only the real template to be cached, got %d", idx.Count())
+		}
+		if _, err := idx.Lookup("escape.json"); err == nil {
+			t.Fatal("expected escaping symlink lookup to fail")
+		}
+	})
+
+	t.Run("skips symlink to outside valid template", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		outsideFile := filepath.Join(outside, "other.json")
+		writeFile(t, outsideFile, validTemplate)
+		trySymlink(t, outsideFile, filepath.Join(root, "escape.json"))
+
+		idx, err := BuildTemplateIndex(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idx.Count() != 0 {
+			t.Fatalf("expected no cached templates, got %d", idx.Count())
+		}
+	})
+
+	t.Run("indexes symlink resolving inside root under its target", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "real.json"), validTemplate)
+		trySymlink(t, filepath.Join(root, "real.json"), filepath.Join(root, "alias.json"))
+
+		idx, err := BuildTemplateIndex(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idx.Count() != 1 {
+			t.Fatalf("expected one cached template for file and alias, got %d", idx.Count())
+		}
+		resp, err := RenderWithIndex(idx, RenderRequest{Template: "alias.json", Data: map[string]any{"a": "ok"}})
+		if err != nil || resp.Fields["a"] != "ok" {
+			t.Fatalf("expected alias render to succeed: %+v err=%v", resp, err)
+		}
+	})
+}
+
+func TestBuildTemplateIndexRejectsMalformedTemplates(t *testing.T) {
+	cases := map[string]string{
+		"missing scheme_id": `{"version":"1.0.0","fields":{"a":{"from":"a"}}}`,
+		"blank scheme_id":   `{"scheme_id":"  ","version":"1.0.0","fields":{"a":{"from":"a"}}}`,
+		"missing version":   `{"scheme_id":"s1","fields":{"a":{"from":"a"}}}`,
+		"empty field from":  `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":""}}}`,
+		"missing fields":    `{"scheme_id":"s1","version":"1.0.0"}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "bad.json"), body)
+			if _, err := BuildTemplateIndex(root); err == nil {
+				t.Fatal("expected malformed template to fail index build")
+			}
+		})
+	}
+}
+
+func TestBuildTemplateIndexAcceptsShippedTemplates(t *testing.T) {
+	idx, err := BuildTemplateIndex("../../packages/form-templates")
+	if err != nil {
+		t.Fatalf("shipped templates must pass load-time validation: %v", err)
+	}
+	if idx.Count() == 0 {
+		t.Fatal("expected shipped templates to be indexed")
+	}
+}

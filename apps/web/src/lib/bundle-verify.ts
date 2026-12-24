@@ -55,6 +55,35 @@ export interface BundleVerification {
   errors: string[];
 }
 
+export interface ConfiguredBundleCheck {
+  status: "verified" | "unverified" | "failed";
+  errors: string[];
+  rulepackCount: number;
+}
+
+/**
+ * Optional client-side bundle check against an externally configured ECDSA
+ * P-256 public key. Never falls back to a public key embedded inside the
+ * bundle itself.
+ */
+export async function verifyConfiguredBundle(
+  manifest: unknown,
+  files: Record<string, Uint8Array | string>,
+  configuredPublicKeyPem?: string,
+): Promise<ConfiguredBundleCheck> {
+  const key = configuredPublicKeyPem?.trim();
+  const rulepackCount = isValidBundle(manifest) ? manifest.rulepacks.length : 0;
+  if (!key) {
+    return { status: "unverified", errors: [], rulepackCount };
+  }
+  const result = await verifyBundle(manifest, files, key);
+  return {
+    status: result.ok ? "verified" : "failed",
+    errors: result.errors,
+    rulepackCount,
+  };
+}
+
 const HEX_64 = /^[0-9a-f]{64}$/i;
 
 export function isValidBundle(data: unknown): data is BundleManifest {

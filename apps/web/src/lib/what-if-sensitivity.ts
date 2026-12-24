@@ -598,6 +598,52 @@ export function buildCliffEffectCurves({
   return curves.sort((a, b) => a.inputId.localeCompare(b.inputId));
 }
 
+export interface CliffCurveSummary {
+  summaryText: string;
+  cliffCount: number;
+  hasTransitions: boolean;
+}
+
+/**
+ * Produces a concise screen-reader-friendly summary for a cliff-effect curve.
+ */
+export function describeCliffCurve(
+  curve: CliffCurve,
+  currency?: string,
+  outcomeLabel: (outcome: WasmDecision["outcome"]) => string = (outcome) => outcome,
+): CliffCurveSummary {
+  if (curve.points.length === 0) {
+    return {
+      summaryText: `${curve.label}: no evaluated points available.`,
+      cliffCount: 0,
+      hasTransitions: false,
+    };
+  }
+
+  const fmt = (value: number | string) => formatSensitivityValue(value, curve.type, currency);
+  const first = curve.points[0];
+  const last = curve.points[curve.points.length - 1];
+  const cliffCount = curve.cliffs.length;
+
+  if (cliffCount === 0) {
+    return {
+      summaryText: `${curve.label}: from ${fmt(first.value)} to ${fmt(last.value)}, outcome stays ${outcomeLabel(first.outcome)} with no cliff transitions.`,
+      cliffCount: 0,
+      hasTransitions: false,
+    };
+  }
+
+  const transitions = curve.cliffs.map(
+    (cliff) =>
+      `${fmt(cliff.fromValue)} (${outcomeLabel(cliff.fromOutcome)}) to ${fmt(cliff.toValue)} (${outcomeLabel(cliff.toOutcome)})`,
+  );
+  return {
+    summaryText: `${curve.label}: from ${fmt(first.value)} to ${fmt(last.value)}, ${cliffCount} ${cliffCount === 1 ? "cliff transition" : "cliff transitions"}: ${transitions.join("; ")}.`,
+    cliffCount,
+    hasTransitions: true,
+  };
+}
+
 /**
  * Runs deterministic local counterfactual evaluations via the provided
  * WASM evaluator function. Never performs network requests or storage writes.
@@ -609,6 +655,7 @@ export function analyzeWhatIfSensitivity({
   baselineDecision,
   asOf,
   evaluate,
+  includeCurves = true,
 }: {
   rulepack: SensitivityRulepack;
   questions: Record<string, SensitivityQuestion | undefined>;
@@ -616,13 +663,16 @@ export function analyzeWhatIfSensitivity({
   baselineDecision: WasmDecision;
   asOf: string;
   evaluate: WasmEvaluateFn;
+  includeCurves?: boolean;
 }): SensitivityItem[] {
   const inputs = Array.isArray(rulepack.inputs) ? rulepack.inputs : [];
   if (inputs.length === 0) return [];
 
   const rulepackJson = JSON.stringify(rulepack);
   const items: SensitivityItem[] = [];
-  const curves = buildCliffEffectCurves({ rulepack, questions, answers, asOf, evaluate });
+  const curves = includeCurves
+    ? buildCliffEffectCurves({ rulepack, questions, answers, asOf, evaluate })
+    : [];
   const curveByInput = new Map(curves.map((curve) => [curve.inputId, curve]));
 
   for (const input of inputs) {

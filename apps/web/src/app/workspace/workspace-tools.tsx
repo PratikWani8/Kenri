@@ -10,7 +10,8 @@ import {
   type BulkSchemeRow,
 } from "../../lib/byok-ai";
 import { triggerBlobDownload } from "../../lib/download";
-import { ensureWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
+import { loadWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
+import { BundleVerifyPanel } from "./bundle-verify-panel";
 
 export type RuleOperator = ">=" | "<=" | ">" | "<" | "==";
 export type RuleKind = "require" | "exclude" | "verify";
@@ -239,10 +240,11 @@ export function WorkspaceTools({
     const seq = ++testSeqRef.current;
     const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules);
     try {
-      const ready = await ensureWasmEngine();
+      const wasmResult = await loadWasmEngine();
       if (seq !== testSeqRef.current) return;
-      if (!ready || !window.kenriEvaluate) {
-        setError("Go WebAssembly engine could not load in this tab.");
+      if (!wasmResult.ok || !window.kenriEvaluate) {
+        const reasonText = wasmResult.reason ? ` (${wasmResult.reason})` : "";
+        setError(`Go WebAssembly engine could not load in this tab${reasonText}.`);
         return;
       }
       const answers: Record<string, number | boolean> = {};
@@ -454,6 +456,8 @@ export function WorkspaceTools({
           </div>
         </div>
       )}
+
+      <BundleVerifyPanel />
 
       {status && <p className="checker-message" role="status">{status}</p>}
       {error && <p className="checker-message" role="alert">{error}</p>}
