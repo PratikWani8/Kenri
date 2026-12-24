@@ -1,10 +1,8 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -247,17 +245,8 @@ func inputTypeError(spec InputSpec, v any) error {
 }
 
 func isNumericValue(v any) bool {
-	switch n := v.(type) {
-	case int, int64, Decimal:
-		return true
-	case float64:
-		return !math.IsNaN(n) && !math.IsInf(n, 0)
-	case json.Number:
-		_, err := n.Float64()
-		return err == nil
-	default:
-		return false
-	}
+	_, ok := toDecimal(v)
+	return ok
 }
 
 // assuranceFor computes weakest-link assurance over the declared inputs
