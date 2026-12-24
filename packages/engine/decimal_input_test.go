@@ -20,6 +20,10 @@ func TestToDecimalInputConversion(t *testing.T) {
 		{"float64_quarter", float64(2.25), "2.25", true},
 		{"json_number_frac", json.Number("3.5"), "3.5", true},
 		{"json_number_high_precision", json.Number("0.123456789"), "0.123456789", true},
+		{"json_number_min_int64", json.Number("-9223372036854775808"), "-9223372036854775808", true},
+		{"json_number_below_min_int64", json.Number("-9223372036854775809"), "", false},
+		{"json_number_exponent", json.Number("2.5E-1"), "0.25", true},
+		{"json_number_trailing_zeros", json.Number("1.0000000000"), "1", true},
 		{"neg_float64", float64(-3.5), "-3.5", true},
 		{"neg_json_number", json.Number("-3.5"), "-3.5", true},
 		{"zero_int", 0, "0", true},
@@ -160,6 +164,42 @@ func TestDecimalInputEvaluation(t *testing.T) {
 			t.Fatalf("Unmarshal: %v", err)
 		}
 		res, err := Evaluate(negRP, in, "2026-01-01", Options{})
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if res.Outcome != OutcomeEligible {
+			t.Fatalf("Outcome = %s, want %s", res.Outcome, OutcomeEligible)
+		}
+	})
+
+	t.Run("sub_min_int64_no_negation_overflow", func(t *testing.T) {
+		rp := &Rulepack{
+			ID:        "test-decimal-sub-min-int64",
+			Version:   "1.0.0",
+			Status:    "active",
+			Effective: EffectiveInterval{From: "2020-01-01"},
+			Inputs:    []InputSpec{{ID: "x", Type: "decimal"}},
+			Criteria:  []Criterion{{ID: "sub_self", Kind: "require", When: "x - x == 0"}},
+		}
+		res, err := Evaluate(rp, Inputs{"x": int64(math.MinInt64)}, "2026-01-01", Options{})
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if res.Outcome != OutcomeEligible {
+			t.Fatalf("Outcome = %s, want %s", res.Outcome, OutcomeEligible)
+		}
+	})
+
+	t.Run("div_large_exact_decimal", func(t *testing.T) {
+		rp := &Rulepack{
+			ID:        "test-decimal-div-large",
+			Version:   "1.0.0",
+			Status:    "active",
+			Effective: EffectiveInterval{From: "2020-01-01"},
+			Inputs:    []InputSpec{{ID: "x", Type: "decimal"}},
+			Criteria:  []Criterion{{ID: "div_one", Kind: "require", When: "x / 1 == x"}},
+		}
+		res, err := Evaluate(rp, Inputs{"x": int64(10000000000)}, "2026-01-01", Options{})
 		if err != nil {
 			t.Fatalf("Evaluate: %v", err)
 		}
