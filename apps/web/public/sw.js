@@ -14,7 +14,6 @@ const CORE_ASSETS = [
 const OPTIONAL_PRECACHE_ASSETS = [
   "/fonts/fraunces.woff2",
   "/fonts/manrope.woff2",
-  "/programs/detail/",
 ];
 
 function shellDependencies(html) {
@@ -48,6 +47,18 @@ self.addEventListener("install", (event) => {
       await Promise.allSettled(
         OPTIONAL_PRECACHE_ASSETS.map((asset) => cache.addAll([asset])),
       );
+      try {
+        const detail = await fetch("/programs/detail/");
+        if (detail.ok) {
+          const detailHtml = await detail.clone().text();
+          await cache.put("/programs/detail/", detail);
+          await Promise.allSettled(
+            shellDependencies(detailHtml).map((dep) => cache.addAll([dep])),
+          );
+        }
+      } catch {
+        // Optional detail-route precache failure must not block install.
+      }
     })(),
   );
 });
