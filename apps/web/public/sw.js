@@ -46,7 +46,7 @@ self.addEventListener("install", (event) => {
       await cache.put("/", shell);
       await cache.addAll([...CORE_ASSETS, ...shellDependencies(html)]);
       await Promise.allSettled(
-        OPTIONAL_PRECACHE_ASSETS.map((asset) => cache.add(asset)),
+        OPTIONAL_PRECACHE_ASSETS.map((asset) => cache.addAll([asset])),
       );
     })(),
   );
