@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 export function ServiceWorkerRegistrar() {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const updateAcceptedRef = useRef(false);
   const refreshingRef = useRef(false);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export function ServiceWorkerRegistrar() {
     };
 
     const handleControllerChange = () => {
-      if (refreshingRef.current) return;
+      if (!updateAcceptedRef.current || refreshingRef.current) return;
       refreshingRef.current = true;
       window.location.reload();
     };
@@ -73,6 +74,7 @@ export function ServiceWorkerRegistrar() {
   if (!waitingWorker) return null;
 
   const handleUpdateNow = () => {
+    updateAcceptedRef.current = true;
     waitingWorker.postMessage({ type: "SKIP_WAITING" });
   };
 
