@@ -213,7 +213,7 @@ jobs:
                 continue;
               }
               const author = pr.user?.login;
-              const [reviews, comments, headCommit] = await Promise.all([
+              const [reviews, comments, reviewComments, headCommit] = await Promise.all([
                 github.paginate(github.rest.pulls.listReviews, {
                   owner,
                   repo,
@@ -224,6 +224,12 @@ jobs:
                   owner,
                   repo,
                   issue_number: pr.number,
+                  per_page: 100,
+                }),
+                github.paginate(github.rest.pulls.listReviewComments, {
+                  owner,
+                  repo,
+                  pull_number: pr.number,
                   per_page: 100,
                 }),
                 github.rest.repos.getCommit({
@@ -252,19 +258,31 @@ jobs:
                 continue;
               }
 
-              const latestReviewMs = Math.max(
-                ...reviewEvents.map((r) => Date.parse(r.submitted_at || pr.updated_at))
-              );
-              const latestAuthorCommentMs = comments
+              const latestAuthorCommentMs = [...comments, ...reviewComments]
                 .filter((c) => c.user?.login === author)
                 .reduce((max, c) => Math.max(max, Date.parse(c.updated_at || c.created_at)), 0);
 
               const lastAuthorActivityMs = Math.max(latestCommitMs, latestAuthorCommentMs);
-              const sinceReviewMs = now - latestReviewMs;
-              const sinceAuthorMs = now - lastAuthorActivityMs;
+              const unansweredReviewTimes = reviewEvents
+                .map((r) => Date.parse(r.submitted_at || pr.updated_at))
+                .filter((ts) => ts > lastAuthorActivityMs);
 
-              if (sinceReviewMs >= PR_CLOSE_MS && sinceAuthorMs >= PR_CLOSE_MS) {
-                const idleDays = Math.floor(sinceAuthorMs / DAY_MS);
+              if (unansweredReviewTimes.length === 0) {
+                prRows.push({
+                  number: pr.number,
+                  author: author || "unknown",
+                  idleDays: Math.floor((now - lastAuthorActivityMs) / DAY_MS),
+                  action: "Author replied / awaiting re-review",
+                });
+                continue;
+              }
+
+              // Measure from the earliest unanswered review so follow-up reviews do not reset the clock
+              const earliestUnansweredMs = Math.min(...unansweredReviewTimes);
+              const sinceReviewMs = now - earliestUnansweredMs;
+
+              if (sinceReviewMs >= PR_CLOSE_MS) {
+                const idleDays = Math.floor(sinceReviewMs / DAY_MS);
                 await github.rest.issues.createComment({
                   owner,
                   repo,
@@ -296,7 +314,7 @@ jobs:
                 prRows.push({
                   number: pr.number,
                   author: author || "unknown",
-                  idleDays: Math.floor(sinceAuthorMs / DAY_MS),
+                  idleDays: Math.floor(sinceReviewMs / DAY_MS),
                   action: "In review",
                 });
               }

@@ -1,0 +1,127 @@
+{
+  "version": "1.0.0",
+  "rulepack": {
+    "schema_version": 1,
+    "id": "in.example.sunset-simulate",
+    "version": "0.1.0",
+    "status": "draft",
+    "jurisdiction": "IN",
+    "authority": "Example Welfare Board (synthetic)",
+    "effective": {
+      "from": "2026-01-01"
+    },
+    "inputs": [
+      {
+        "id": "income",
+        "type": "money",
+        "mutable": true
+      }
+    ],
+    "parameters": [
+      {
+        "id": "income_cap",
+        "type": "money",
+        "values": [
+          {
+            "from": "2026-01-01",
+            "to": "2026-06-30",
+            "value": 1000
+          }
+        ],
+        "source": "notif",
+        "clause": "2(a)"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "cap",
+        "kind": "exclude",
+        "when": "income > income_cap",
+        "source": "notif",
+        "clause": "2(a)"
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "name": "on_sunset_date_inclusive_eligible",
+      "scheme_id": "in.example.sunset-simulate",
+      "as_of": "2026-06-30",
+      "inputs": {
+        "income": 900
+      },
+      "expected_outcome": "eligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "f22bfd936724cc895bd220e30c5b9eb7ef94e3a132463f634f77faf9361d4ed1",
+      "expected_decision_digest": "055bd82062bb334fa1e7cce4fb5265db7485c920f25bcaf72a972c6fa2e31b99"
+    },
+    {
+      "name": "after_sunset_date_parameter_inactive",
+      "scheme_id": "in.example.sunset-simulate",
+      "as_of": "2026-07-01",
+      "inputs": {
+        "income": 900
+      },
+      "expected_outcome": "needs_info",
+      "expected_missing_inputs": [
+        "income_cap"
+      ],
+      "expected_rulepack_digest": "f22bfd936724cc895bd220e30c5b9eb7ef94e3a132463f634f77faf9361d4ed1",
+      "expected_decision_digest": "8a9e635cd1deb234d4907ef0ea4024213a32c5242bf7e2e3058e656a9f6fce2d"
+    },
+    {
+      "name": "above_cap_with_counterfactual_hint",
+      "scheme_id": "in.example.sunset-simulate",
+      "as_of": "2026-06-15",
+      "inputs": {
+        "income": 1200
+      },
+      "options": {
+        "include_hints": true
+      },
+      "expected_outcome": "ineligible",
+      "expected_missing_inputs": [],
+      "expected_hints": [
+        {
+          "field": "income",
+          "change": "at_most",
+          "value": 1000
+        }
+      ],
+      "expected_rulepack_digest": "f22bfd936724cc895bd220e30c5b9eb7ef94e3a132463f634f77faf9361d4ed1",
+      "expected_decision_digest": "0d2cd67226caf9220e6bfb4623e61bf925a84898afe4abdae469479c4195acbd"
+    }
+  ],
+  "simulations": [
+    {
+      "name": "upcoming_sunset_loss_cliff",
+      "from": "2026-06-28",
+      "to": "2026-07-02",
+      "step": "1d",
+      "inputs": {
+        "income": 900
+      },
+      "expected_upcoming_cliff_dates": [
+        "2026-07-01"
+      ],
+      "expected_retroactive_cliff_dates": [],
+      "expected_start_outcome": "eligible",
+      "expected_end_outcome": "needs_info"
+    },
+    {
+      "name": "retroactive_sunset_loss_cliff",
+      "from": "2026-07-01",
+      "to": "2026-07-03",
+      "step": "1d",
+      "inputs": {
+        "income": 900
+      },
+      "expected_upcoming_cliff_dates": [],
+      "expected_retroactive_cliff_dates": [
+        "2026-07-01"
+      ],
+      "expected_start_outcome": "needs_info",
+      "expected_end_outcome": "needs_info"
+    }
+  ]
+}

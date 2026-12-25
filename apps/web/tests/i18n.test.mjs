@@ -16,6 +16,7 @@ import {
   resolveLocale,
   translate,
 } from "../src/lib/i18n.ts";
+import { displayDate } from "../src/lib/programs.ts";
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -29,14 +30,15 @@ function createMemoryStorage(initial = {}) {
   };
 }
 
-test("defaults to English and supports all five required locales", () => {
+test("defaults to English and supports all required LTR and RTL locales", () => {
   assert.equal(DEFAULT_LOCALE, "en");
-  assert.deepEqual(SUPPORTED_LOCALES, ["en", "hi", "bn", "ta", "es"]);
+  assert.deepEqual(SUPPORTED_LOCALES, ["en", "hi", "bn", "ta", "es", "ar", "ur"]);
 
   for (const locale of SUPPORTED_LOCALES) {
     assert.equal(isSupportedLocale(locale), true);
     assert.equal(LOCALE_METADATA[locale].code, locale);
-    assert.equal(LOCALE_METADATA[locale].dir, "ltr");
+    const expectedDir = locale === "ar" || locale === "ur" ? "rtl" : "ltr";
+    assert.equal(LOCALE_METADATA[locale].dir, expectedDir);
     assert.ok(LOCALE_METADATA[locale].nativeName.trim().length > 0);
   }
 });
@@ -78,6 +80,10 @@ test("supports switching locales and looking up flat dictionary keys", () => {
   assert.equal(translate("bn", "nav.programs"), "প্রকল্পসমূহ");
   assert.equal(translate("ta", "nav.programs"), "திட்டங்கள்");
   assert.equal(translate("es", "nav.programs"), "Programas");
+  assert.ok(translate("ar", "nav.programs").trim().length > 0 && translate("ar", "nav.programs") !== enTitle);
+  assert.ok(translate("ur", "nav.programs").trim().length > 0 && translate("ur", "nav.programs") !== enTitle);
+  assert.ok(translate("ar", "workspace.sign_in_heading").trim().length > 0 && translate("ar", "workspace.sign_in_heading") !== translate("en", "workspace.sign_in_heading"));
+  assert.ok(translate("ur", "workspace.sign_in_heading").trim().length > 0 && translate("ur", "workspace.sign_in_heading") !== translate("en", "workspace.sign_in_heading"));
 
   const tEs = createTranslator("es");
   assert.equal(tEs("app.tagline"), LOCALE_DICTIONARIES.es["app.tagline"]);
@@ -140,6 +146,16 @@ test("updates documentElement lang and dir dynamically", () => {
   assert.equal(mockDoc.documentElement.lang, "hi");
   assert.equal(mockDoc.documentElement.dir, "ltr");
 
+  const arResult = applyDocumentLocale("ar", mockDoc);
+  assert.deepEqual(arResult, { lang: "ar", dir: "rtl" });
+  assert.equal(mockDoc.documentElement.lang, "ar");
+  assert.equal(mockDoc.documentElement.dir, "rtl");
+
+  const urResult = applyDocumentLocale("ur", mockDoc);
+  assert.deepEqual(urResult, { lang: "ur", dir: "rtl" });
+  assert.equal(mockDoc.documentElement.lang, "ur");
+  assert.equal(mockDoc.documentElement.dir, "rtl");
+
   const invalidResult = applyDocumentLocale("zz", mockDoc);
   assert.deepEqual(invalidResult, { lang: "en", dir: "ltr" });
   assert.equal(mockDoc.documentElement.lang, "en");
@@ -157,6 +173,21 @@ test("supports RTL direction detection for future RTL locales", () => {
   assert.equal(getLocaleDirection("xx-rtl", { "xx-rtl": "rtl" }), "rtl");
 });
 
+test("formats ISO dates according to active locale and preserves invalid dates", () => {
+  const sampleDate = new Date("2026-01-15T00:00:00Z");
+  const fmt = (loc) => new Intl.DateTimeFormat(loc, {
+    day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+  }).format(sampleDate);
+  const enDate = displayDate("2026-01-15", "en");
+  const arDate = displayDate("2026-01-15", "ar");
+  const urDate = displayDate("2026-01-15", "ur");
+  assert.equal(enDate, fmt("en"));
+  assert.equal(arDate, fmt("ar"));
+  assert.equal(urDate, fmt("ur"));
+  assert.notEqual(arDate, enDate);
+  assert.equal(displayDate("not-a-date", "ar"), "not-a-date");
+});
+
 test("web app integrates LocaleProvider, LocaleSwitcher, and logical CSS", () => {
   const layout = fs.readFileSync("apps/web/src/app/layout.tsx", "utf8");
   const chrome = fs.readFileSync("apps/web/src/app/site-chrome.tsx", "utf8");
@@ -166,6 +197,8 @@ test("web app integrates LocaleProvider, LocaleSwitcher, and logical CSS", () =>
   assert.match(layout, /<LocaleProvider>/);
   assert.match(layout, /dir=\{defaultDir\}/);
   assert.match(layout, /suppressHydrationWarning/);
+  assert.match(layout, /"ar":"rtl"/);
+  assert.match(layout, /"ur":"rtl"/);
   assert.match(chrome, /<LocaleSwitcher\s*\/>/);
   assert.match(switcher, /aria-label=\{t\("locale\.label"\)\}/);
   assert.match(css, /padding-inline-start:/);

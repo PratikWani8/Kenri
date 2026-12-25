@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { fetchLivePrograms, programDetailHref, type LiveProgram } from "../../lib/cloud-programs";
 import { programs } from "../../lib/programs";
+import { useI18n } from "../locale-provider";
 import {
   buildComparableProgram,
   comparePrograms,
@@ -18,6 +19,7 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
   client: SupabaseClient; displayName: string; refresh: number; onProfileSaved: (name: string) => void;
   pendingProgram?: string; onClearProgram: () => void;
 }) {
+  const { t } = useI18n();
   const [saved, setSaved] = useState<string[]>();
   const [live, setLive] = useState<DirectoryLink[]>([]);
   const [directoryUnavailable, setDirectoryUnavailable] = useState(false);
@@ -123,77 +125,77 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
   const comparison = comparePrograms(comparedPrograms);
 
   return (
-    <section id="workspace-account" className="workspace-account" aria-label="My account">
+    <section id="workspace-account" className="workspace-account" aria-label={t("workspace.account_label")}>
       <section className="panel">
-        <h2>My profile</h2>
-        <p>Your display name appears in the editorial workspace.</p>
+        <h2>{t("workspace.profile_heading")}</h2>
+        <p>{t("workspace.profile_description")}</p>
         <form onSubmit={saveProfile} key={displayName}>
-          <label>Display name<input name="displayName" defaultValue={displayName} required maxLength={80} disabled={busy} /></label>
-          <button type="submit" className="secondary" disabled={busy}>Save profile</button>
+          <label>{t("workspace.display_name_label")}<input name="displayName" defaultValue={displayName} required maxLength={80} disabled={busy} /></label>
+          <button type="submit" className="secondary" disabled={busy}>{t("workspace.save_profile")}</button>
         </form>
       </section>
       <section className="panel" id="workspace-saved">
-        <h2>Saved programs</h2>
-        <p>Keep a private shortlist of official guidance. Eligibility answers stay in your browser.</p>
+        <h2>{t("workspace.saved_heading")}</h2>
+        <p>{t("workspace.saved_description")}</p>
         {pendingProgram && <section className="workspace-actions" aria-labelledby="workspace-save-request">
-          <h3 id="workspace-save-request" ref={pendingHeading} tabIndex={-1}>Save this program</h3>
-          {requested ? <p><a href={requested.href} rel="noreferrer">{requested.title}</a>{saved?.includes(requested.key) ? " is already saved." : ""}</p>
+          <h3 id="workspace-save-request" ref={pendingHeading} tabIndex={-1}>{t("workspace.save_request_heading")}</h3>
+          {requested ? <p><a href={requested.href} rel="noreferrer">{requested.title}</a>{saved?.includes(requested.key) ? ` · ${t("workspace.already_saved")}` : ""}</p>
             : <p>{directoryUnavailable ? "The live directory could not load. Use Refresh to try again."
               : directoryReady ? "This program is no longer available in the directory." : "Looking up the selected program…"}</p>}
           <div className="actions">
             {requested && saved && !saved.includes(requested.key) && <button className="primary" type="button" disabled={busy || savedLoadError}
-              onClick={() => toggleSave(requested.key, false)}>Add to saved programs</button>}
-            <button className="secondary" type="button" disabled={busy} onClick={onClearProgram}>Dismiss</button>
+              onClick={() => toggleSave(requested.key, false)}>{t("workspace.add_saved_program")}</button>}
+            <button className="secondary" type="button" disabled={busy} onClick={onClearProgram}>{t("workspace.dismiss")}</button>
           </div>
         </section>}
         {savedLoadError && <p role="alert">Your saved programs could not load. Use Refresh to try again.</p>}
         {directoryUnavailable && <p role="status">Recently published listings could not load.</p>}
         {saved && <>
-          <label>Find a program to save<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          <label>{t("workspace.find_program_label")}<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
           {matches.length > 0 && <ul className="workspace-imports" aria-label="Matching programs">{matches.map((entry) => (
             <li key={entry.key}><span>{entry.title} <small>· {entry.region}</small></span>
-              <button type="button" className="secondary" disabled={busy} onClick={() => toggleSave(entry.key, false)} aria-label={`Save ${entry.title}`}>Save</button></li>
+              <button type="button" className="secondary" disabled={busy} onClick={() => toggleSave(entry.key, false)} aria-label={`${t("workspace.save_button")} ${entry.title}`}>{t("workspace.save_button")}</button></li>
           ))}</ul>}
           {search.length >= 2 && !matches.length && <p role="status">No unsaved programs match.</p>}
           {saved.length > 0 ? <ul className="workspace-imports" aria-label="Your saved programs">{saved.map((key) => {
             const entry = directory.find((program) => program.key === key);
             const isCompared = selectedForCompare.includes(key);
-            return <li key={key}>{entry ? <a href={entry.href} rel="noreferrer">{entry.title}</a> : <span>Listing unavailable</span>}
+            return <li key={key}>{entry ? <a href={entry.href} rel="noreferrer">{entry.title}</a> : <span>{t("workspace.listing_unavailable")}</span>}
               <div className="actions">
                 <button
                   type="button"
                   className="secondary"
                   aria-pressed={isCompared}
                   onClick={() => toggleCompare(key)}
-                  aria-label={isCompared ? `Remove ${entry?.title ?? "unavailable listing"} from comparison` : `Compare ${entry?.title ?? "unavailable listing"}`}
+                  aria-label={isCompared ? `${t("workspace.remove_from_comparison_button")} ${entry?.title ?? t("workspace.listing_unavailable")}` : `${t("workspace.compare_button")} ${entry?.title ?? t("workspace.listing_unavailable")}`}
                 >
-                  {isCompared ? "In comparison" : "Compare"}
+                  {isCompared ? t("workspace.in_comparison") : t("workspace.compare_button")}
                 </button>
-                <button type="button" className="secondary" disabled={busy} onClick={() => toggleSave(key, true)} aria-label={`Remove ${entry?.title ?? "unavailable listing"}`}>Remove</button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => toggleSave(key, true)} aria-label={`${t("workspace.remove_button")} ${entry?.title ?? t("workspace.listing_unavailable")}`}>{t("workspace.remove_button")}</button>
               </div></li>;
-          })}</ul> : <p>You haven’t saved any programs yet.</p>}
+          })}</ul> : <p>{t("workspace.no_saved_programs")}</p>}
         </>}
       </section>
-      <section className="panel" id="workspace-compare" aria-label="Saved program comparison">
+      <section className="panel" id="workspace-compare" aria-label={t("workspace.compare_heading")}>
         <header className="checker-header">
           <div>
-            <h2>Compare saved programs</h2>
-            <p>Review requirements, official links, and review dates side by side.</p>
+            <h2>{t("workspace.compare_heading")}</h2>
+            <p>{t("workspace.compare_subtitle")}</p>
           </div>
           {selectedForCompare.length > 0 && (
             <button type="button" className="secondary" onClick={() => setSelectedForCompare([])}>
-              Clear comparison
+              {t("workspace.clear_comparison")}
             </button>
           )}
         </header>
         {selectedForCompare.length === 0 ? (
-          <p className="muted">Select saved programs above using “Compare” to view them side by side.</p>
+          <p className="muted">{t("workspace.compare_empty_hint")}</p>
         ) : (
-          <div style={{ overflowX: "auto" }} role="region" aria-label="Comparison table">
+          <div style={{ overflowX: "auto" }} role="region" aria-label={t("workspace.compare_heading")}>
             <table className="comparison-table">
               <thead>
                 <tr>
-                  <th scope="col">Detail</th>
+                  <th scope="col">{t("workspace.compare_detail_col")}</th>
                   {comparison.programs.map((program) => (
                     <th scope="col" key={program.key}>
                       <div>{program.title}</div>
@@ -201,9 +203,9 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
                         type="button"
                         className="secondary"
                         onClick={() => toggleCompare(program.key)}
-                        aria-label={`Remove ${program.title} from comparison`}
+                        aria-label={`${t("workspace.remove_from_comparison_button")} ${program.title}`}
                       >
-                        Remove
+                        {t("workspace.remove_button")}
                       </button>
                     </th>
                   ))}
@@ -211,39 +213,39 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Description</th>
+                  <th scope="row">{t("workspace.compare_description_row")}</th>
                   {comparison.programs.map((program) => (
-                    <td key={program.key}>{program.description ?? "Not available"}</td>
+                    <td key={program.key}>{program.description ?? t("workspace.not_available")}</td>
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row">Region &amp; authority</th>
+                  <th scope="row">{t("workspace.compare_region_authority_row")}</th>
                   {comparison.programs.map((program) => (
                     <td key={program.key}>
-                      {[program.region, program.authority].filter(Boolean).join(" · ") || "Not available"}
+                      {[program.region, program.authority].filter(Boolean).join(" · ") || t("workspace.not_available")}
                     </td>
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row">Official URL</th>
+                  <th scope="row">{t("workspace.compare_official_url_row")}</th>
                   {comparison.programs.map((program) => (
                     <td key={program.key}>
                       {program.source ? (
                         <a href={program.source} target="_blank" rel="noreferrer">{program.source}</a>
-                      ) : "Not available"}
+                      ) : t("workspace.not_available")}
                     </td>
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row">Review date</th>
+                  <th scope="row">{t("workspace.compare_review_date_row")}</th>
                   {comparison.programs.map((program) => (
-                    <td key={program.key}>{program.reviewDate ?? "Not available"}</td>
+                    <td key={program.key}>{program.reviewDate ?? t("workspace.not_available")}</td>
                   ))}
                 </tr>
                 {comparison.requirementRows.length === 0 ? (
                   <tr>
-                    <th scope="row">Eligibility requirements</th>
-                    <td colSpan={comparison.programs.length}>No structured eligibility criteria available for the selected programs.</td>
+                    <th scope="row">{t("workspace.compare_requirements_row")}</th>
+                    <td colSpan={comparison.programs.length}>{t("workspace.compare_requirements_empty")}</td>
                   </tr>
                 ) : (
                   comparison.requirementRows.map((row) => (
@@ -251,7 +253,7 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
                       <th scope="row">
                         {row.label}
                         {comparison.programs.length >= 2 && (
-                          <div><small>{row.status === "matching" ? "Matching" : "Differs"}</small></div>
+                          <div><small>{row.status === "matching" ? t("workspace.compare_matching") : t("workspace.compare_differs")}</small></div>
                         )}
                       </th>
                       {row.values.map((cell, index) => (

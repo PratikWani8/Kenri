@@ -1,0 +1,111 @@
+{
+  "version": "1.0.0",
+  "rulepack": {
+    "schema_version": 1,
+    "id": "in.example.k3-decimal",
+    "version": "0.1.0",
+    "status": "draft",
+    "jurisdiction": "IN",
+    "authority": "Example Standards Board (synthetic)",
+    "effective": {
+      "from": "2026-01-01"
+    },
+    "inputs": [
+      {
+        "id": "primary_ok",
+        "type": "bool"
+      },
+      {
+        "id": "fallback_ok",
+        "type": "bool"
+      },
+      {
+        "id": "num_even_tie",
+        "type": "int"
+      },
+      {
+        "id": "num_odd_tie",
+        "type": "int"
+      }
+    ],
+    "derived": [
+      {
+        "id": "even_tie_div",
+        "expr": "(num_even_tie * 0.5) / 1000000000"
+      },
+      {
+        "id": "odd_tie_div",
+        "expr": "(num_odd_tie * 0.5) / 1000000000"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "k3-disjunction",
+        "kind": "require",
+        "when": "primary_ok or fallback_ok",
+        "source": "spec",
+        "clause": "1(a)"
+      },
+      {
+        "id": "half-even-round-down",
+        "kind": "require",
+        "when": "even_tie_div == 0",
+        "source": "spec",
+        "clause": "1(b)"
+      },
+      {
+        "id": "half-even-round-up",
+        "kind": "require",
+        "when": "(odd_tie_div * 1000000000) == 2",
+        "source": "spec",
+        "clause": "1(c)"
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "name": "k3_or_short_circuits_and_half_to_even_rounds_deterministically",
+      "scheme_id": "in.example.k3-decimal",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "primary_ok": true,
+        "num_even_tie": 1,
+        "num_odd_tie": 3
+      },
+      "expected_outcome": "eligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "6ec82a8c5cf3524cadd146db36c1b4062a9efb42173dc494fba36428c30c7fc8",
+      "expected_decision_digest": "4c18a1e24688db38ab7a10f219c86f128e46782b9fcc107632104290514882bc"
+    },
+    {
+      "name": "k3_or_unknown_when_primary_false_and_fallback_missing",
+      "scheme_id": "in.example.k3-decimal",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "primary_ok": false,
+        "num_even_tie": 1,
+        "num_odd_tie": 3
+      },
+      "expected_outcome": "needs_info",
+      "expected_missing_inputs": [
+        "fallback_ok"
+      ],
+      "expected_rulepack_digest": "6ec82a8c5cf3524cadd146db36c1b4062a9efb42173dc494fba36428c30c7fc8",
+      "expected_decision_digest": "3de6dfa8e8d0dd9c9144c7cfde5913e8ca82d10029d0b4fcebd8be8b0e69fb9c"
+    },
+    {
+      "name": "k3_or_short_circuits_to_ineligible_when_decimal_fails_and_fallback_missing",
+      "scheme_id": "in.example.k3-decimal",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "primary_ok": false,
+        "num_even_tie": 2000000000,
+        "num_odd_tie": 3
+      },
+      "expected_outcome": "ineligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "6ec82a8c5cf3524cadd146db36c1b4062a9efb42173dc494fba36428c30c7fc8",
+      "expected_decision_digest": "d314f37a8e03a7067cc002b2bc4d034dd4680c38043a294e48ab4cc3c365b4c5"
+    }
+  ]
+}

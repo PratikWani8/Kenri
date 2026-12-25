@@ -10,6 +10,40 @@ go run ./tools/rulepack-diff old.yaml new.yaml
 
 Replace the example filenames with actual rulepack paths.
 
+Besides outcome flips, the diff reports per-criterion result changes and
+`missing_inputs` set changes for each test, including cases where the overall
+outcome stays the same (for example, a test that remains `ineligible` but fails a
+different criterion). Such tests are counted as changed and print
+`CHANGED [<test>]: <outcome> (outcome unchanged)` followed by indented
+`CRITERION` and `MISSING_INPUTS` detail lines.
+
+### Output formats
+
+`--format` selects the output format: `text` (default, unchanged), `json`, or
+`markdown`.
+
+```sh
+go run ./tools/rulepack-diff --format json old.yaml new.yaml
+go run ./tools/rulepack-diff --format markdown old.yaml new.yaml
+```
+
+JSON output contains `old`, `new`, `structural` lines, a `tests` array (name, status,
+old/new outcome, criterion changes, and missing_inputs changes), and a
+`summary` object. Markdown output renders the same information as a heading,
+a structure list, and a tests table for pull request summaries.
+
+### Failing on lost eligibility
+
+`--fail-on-lost` exits with code 1 when at least one test that was `eligible`
+in the old rulepack is no longer `eligible` in the new one. The report is still
+printed.
+
+```sh
+go run ./tools/rulepack-diff --fail-on-lost --format markdown old.yaml new.yaml
+```
+
+Flags must come before the two file paths.
+
 ## Check review deadlines
 
 ```sh

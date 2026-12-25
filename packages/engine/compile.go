@@ -189,7 +189,7 @@ func validateInputValue(spec InputSpec, v any) error {
 			return inputTypeError(spec, v)
 		}
 	case "money":
-		if m, ok := v.(Money); ok {
+		if m, ok := asMoney(v); ok {
 			if spec.Currency != "" && !strings.EqualFold(m.Currency, spec.Currency) {
 				return fmt.Errorf("input %q: currency %q does not match declared %q", spec.ID, m.Currency, spec.Currency)
 			}

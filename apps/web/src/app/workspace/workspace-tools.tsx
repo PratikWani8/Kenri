@@ -11,6 +11,7 @@ import {
 } from "../../lib/byok-ai";
 import { triggerBlobDownload } from "../../lib/download";
 import { loadWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
+import { useI18n } from "../locale-provider";
 import { BundleVerifyPanel } from "./bundle-verify-panel";
 
 export type RuleOperator = ">=" | "<=" | ">" | "<" | "==";
@@ -113,6 +114,7 @@ export function WorkspaceTools({
   onApplyDraft: (draft: Partial<BulkSchemeRow>) => void;
   onBulkDone: (summary: { submitted: number; skipped: number }) => void;
 }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"ai" | "bulk" | "url" | "rules">("ai");
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [apiKey, setApiKey] = useState("");
@@ -287,13 +289,13 @@ export function WorkspaceTools({
 
   return (
     <section className="panel workspace-tools" aria-labelledby="workspace-tools-heading">
-      <h2 id="workspace-tools-heading">Multi-method scheme builder</h2>
-      <p>Create schemes with your own AI key (browser-only), bulk CSV/JSON upload, URL extraction, or custom eligibility rules.</p>
-      <div className="actions workspace-tabs" role="tablist" aria-label="Creation methods">
-        <button type="button" role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "primary" : "secondary"} onClick={() => setTab("ai")}>BYOK AI Assistant</button>
-        <button type="button" role="tab" aria-selected={tab === "bulk"} className={tab === "bulk" ? "primary" : "secondary"} onClick={() => setTab("bulk")}>Bulk CSV / JSON</button>
-        <button type="button" role="tab" aria-selected={tab === "url"} className={tab === "url" ? "primary" : "secondary"} onClick={() => setTab("url")}>URL Extractor</button>
-        <button type="button" role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "primary" : "secondary"} onClick={() => setTab("rules")}>Eligibility Rules</button>
+      <h2 id="workspace-tools-heading">{t("workspace.builder_heading")}</h2>
+      <p>{t("workspace.builder_description")}</p>
+      <div className="actions workspace-tabs" role="tablist" aria-label={t("workspace.builder_methods_label")}>
+        <button type="button" role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "primary" : "secondary"} onClick={() => setTab("ai")}>{t("workspace.builder_tab_ai")}</button>
+        <button type="button" role="tab" aria-selected={tab === "bulk"} className={tab === "bulk" ? "primary" : "secondary"} onClick={() => setTab("bulk")}>{t("workspace.builder_tab_bulk")}</button>
+        <button type="button" role="tab" aria-selected={tab === "url"} className={tab === "url" ? "primary" : "secondary"} onClick={() => setTab("url")}>{t("workspace.builder_tab_url")}</button>
+        <button type="button" role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "primary" : "secondary"} onClick={() => setTab("rules")}>{t("workspace.builder_tab_rules")}</button>
       </div>
 
       {tab === "ai" && (

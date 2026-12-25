@@ -46,7 +46,7 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
   check: Check;
   inlineRulepack?: Record<string, unknown>;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [published, setPublished] = useState<PublishedCheck>();
   const [loadError, setLoadError] = useState(false);
   const [decision, setDecision] = useState<WasmDecision>();
@@ -329,7 +329,7 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
               <div className="missing-answers"><h3>{t("checker.missing_heading")}</h3><ul>{decision.missing_inputs.map((id) => <li key={id}>{check.questions[id]?.label ?? id}</li>)}</ul></div>
             )}
             <p>{t("checker.final_decision_note")}</p>
-            <p className="source-date">{t("checker.rule_label")} {decision.version} · {decision.status} · {displayDate(decision.as_of)}</p>
+            <p className="source-date">{t("checker.rule_label")} {decision.version} · {decision.status} · {displayDate(decision.as_of, locale)}</p>
           </div>
         )}
       </section>

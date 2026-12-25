@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,9 @@ const (
 	MaxResponseBytes       = 2 << 20 // 2 MB
 	MaxRobotsCacheSize     = 256
 	MaxValidatorsCacheSize = 1024
+	DefaultMaxRetries      = 2
+	DefaultBaseRetryDelay  = 100 * time.Millisecond
+	DefaultMaxRetryDelay   = 2 * time.Second
 	UserAgent              = "KenriSourceMonitor/0.1 (+https://github.com/SynthReaper/Kenri)"
 )
 
@@ -55,10 +59,17 @@ type Fetcher struct {
 	Client       *http.Client
 	// RobotsTTL bounds how long a cached robots.txt is reused.
 	RobotsTTL time.Duration
+	// MaxRetries caps retry attempts after HTTP 429 or 503 responses.
+	MaxRetries int
+	// BaseRetryDelay sets the initial backoff delay when Retry-After is absent.
+	BaseRetryDelay time.Duration
+	// MaxRetryDelay caps both Retry-After waits and exponential backoff.
+	MaxRetryDelay time.Duration
 
-	mu         sync.Mutex
-	robots     map[string]robotsEntry
-	validators map[string]validatorEntry
+	mu          sync.Mutex
+	robots      map[string]robotsEntry
+	robotsCalls map[string]*robotsCall
+	validators  map[string]validatorEntry
 }
 
 type validatorEntry struct {
@@ -73,7 +84,16 @@ func NewFetcher(allowedHosts []string) *Fetcher {
 	for _, h := range allowedHosts {
 		allow[strings.ToLower(strings.TrimSpace(h))] = true
 	}
-	f := &Fetcher{AllowedHosts: allow, RobotsTTL: time.Hour, robots: map[string]robotsEntry{}, validators: map[string]validatorEntry{}}
+	f := &Fetcher{
+		AllowedHosts:   allow,
+		RobotsTTL:      time.Hour,
+		MaxRetries:     DefaultMaxRetries,
+		BaseRetryDelay: DefaultBaseRetryDelay,
+		MaxRetryDelay:  DefaultMaxRetryDelay,
+		robots:         map[string]robotsEntry{},
+		robotsCalls:    map[string]*robotsCall{},
+		validators:     map[string]validatorEntry{},
+	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -168,6 +188,108 @@ func (f *Fetcher) validateURL(u *url.URL) error {
 	return nil
 }
 
+func retryAfterDelay(header string, attempt int, baseDelay, maxDelay time.Duration) time.Duration {
+	if maxDelay < 0 {
+		maxDelay = 0
+	}
+	trimmed := strings.TrimSpace(header)
+	if trimmed != "" {
+		if secs, err := strconv.Atoi(trimmed); err == nil {
+			if secs <= 0 {
+				return 0
+			}
+			delay := time.Duration(secs) * time.Second
+			if maxDelay > 0 && delay > maxDelay {
+				return maxDelay
+			}
+			return delay
+		}
+		if ts, err := http.ParseTime(trimmed); err == nil {
+			delay := time.Until(ts)
+			if delay <= 0 {
+				return 0
+			}
+			if maxDelay > 0 && delay > maxDelay {
+				return maxDelay
+			}
+			return delay
+		}
+	}
+	if baseDelay <= 0 {
+		return 0
+	}
+	delay := baseDelay
+	for i := 0; i < attempt; i++ {
+		if maxDelay > 0 && delay >= maxDelay {
+			return maxDelay
+		}
+		if delay > maxDelay/2 && maxDelay > 0 {
+			return maxDelay
+		}
+		delay *= 2
+	}
+	if maxDelay > 0 && delay > maxDelay {
+		return maxDelay
+	}
+	return delay
+}
+
+func (f *Fetcher) retryLimits() (maxRetries int, baseDelay, maxDelay time.Duration) {
+	maxRetries = f.MaxRetries
+	if maxRetries < 0 {
+		maxRetries = 0
+	}
+	baseDelay = f.BaseRetryDelay
+	if baseDelay <= 0 {
+		baseDelay = DefaultBaseRetryDelay
+	}
+	maxDelay = f.MaxRetryDelay
+	if maxDelay <= 0 {
+		maxDelay = DefaultMaxRetryDelay
+	}
+	if baseDelay > maxDelay {
+		baseDelay = maxDelay
+	}
+	return maxRetries, baseDelay, maxDelay
+}
+
+func (f *Fetcher) doWithRetry(ctx context.Context, buildReq func() (*http.Request, error)) (*http.Response, error) {
+	if f.Client == nil {
+		return nil, fmt.Errorf("fetcher has no HTTP client")
+	}
+	maxRetries, baseDelay, maxDelay := f.retryLimits()
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		req, err := buildReq()
+		if err != nil {
+			return nil, err
+		}
+		resp, err := f.Client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
+		if !retryable || attempt >= maxRetries {
+			return resp, nil
+		}
+		wait := retryAfterDelay(resp.Header.Get("Retry-After"), attempt, baseDelay, maxDelay)
+		resp.Body.Close()
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		} else if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+}
+
 // FetchDigest fetches an allowlisted URL and returns a SHA-256 digest.
 // HTML responses are normalized before hashing.
 // Non-HTML responses are hashed as raw bytes.
@@ -187,23 +309,26 @@ func (f *Fetcher) FetchDigest(ctx context.Context, rawURL string) (string, error
 	if !allowed {
 		return "", fmt.Errorf("disallowed by robots.txt")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", UserAgent)
+
 	f.mu.Lock()
 	cached, hasCached := f.validators[rawURL]
 	f.mu.Unlock()
-	if hasCached && cached.digest != "" {
-		if cached.etag != "" {
-			req.Header.Set("If-None-Match", cached.etag)
+	resp, err := f.doWithRetry(ctx, func() (*http.Request, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if reqErr != nil {
+			return nil, reqErr
 		}
-		if cached.lastModified != "" {
-			req.Header.Set("If-Modified-Since", cached.lastModified)
+		req.Header.Set("User-Agent", UserAgent)
+		if hasCached && cached.digest != "" {
+			if cached.etag != "" {
+				req.Header.Set("If-None-Match", cached.etag)
+			}
+			if cached.lastModified != "" {
+				req.Header.Set("If-Modified-Since", cached.lastModified)
+			}
 		}
-	}
-	resp, err := f.Client.Do(req)
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}

@@ -19,7 +19,7 @@ import { classifyFreshness, resolveReviewDate } from "../../../lib/freshness";
 import { EligibilityCheck } from "./eligibility-check";
 
 export default function ProgramDetailPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [program, setProgram] = useState<LiveProgram | null>();
   const [error, setError] = useState("");
   const [returnHref, setReturnHref] = useState("/#browse");
@@ -154,7 +154,7 @@ export default function ProgramDetailPage() {
         <p className="source-date">
           {t("detail.published")}{" "}
           <time dateTime={program.published_at.slice(0, 10)}>
-            {displayDate(program.published_at.slice(0, 10))}
+            {displayDate(program.published_at.slice(0, 10), locale)}
           </time>
 
           {check
@@ -214,7 +214,7 @@ export default function ProgramDetailPage() {
           <p className="source-date">
             {t("detail.published")}{" "}
             <time dateTime={program.published_at.slice(0, 10)}>
-              {displayDate(program.published_at.slice(0, 10))}
+              {displayDate(program.published_at.slice(0, 10), locale)}
             </time>
           </p>
         </aside>
@@ -260,7 +260,7 @@ export default function ProgramDetailPage() {
             <dt>{t("detail.published_date_label")}</dt>
             <dd>
               <time dateTime={program.published_at.slice(0, 10)}>
-                {displayDate(program.published_at.slice(0, 10))}
+                {displayDate(program.published_at.slice(0, 10), locale)}
               </time>
             </dd>
           </div>

@@ -5,12 +5,23 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func handlerTransport(h http.Handler) roundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result(), nil
+	}
+}
 
 func response(status int, body string, header http.Header) *http.Response {
 	if header == nil {
@@ -220,5 +231,195 @@ func TestDiffWatchZeroValueState(t *testing.T) {
 	}
 	if state.Entries["https://a.example/new"].Digest == "" {
 		t.Fatal("baseline entry not recorded")
+	}
+}
+
+func TestFetchDigestRetries429And503BoundedWithRetryAfterCap(t *testing.T) {
+	var pageHits atomic.Int32
+	f := NewFetcher([]string{"example.gov.in"})
+	f.MaxRetries = 2
+	f.BaseRetryDelay = 5 * time.Millisecond
+	f.MaxRetryDelay = 15 * time.Millisecond
+
+	f.Client.Transport = handlerTransport(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch pageHits.Add(1) {
+		case 1:
+			w.Header().Set("Retry-After", "999")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("slow down"))
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("busy"))
+		default:
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("recovered"))
+		}
+	}))
+
+	start := time.Now()
+	digest, err := f.FetchDigest(context.Background(), "https://example.gov.in/scheme")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("FetchDigest failed after transient 429/503: %v", err)
+	}
+	if digest == "" {
+		t.Fatal("expected non-empty digest")
+	}
+	if pageHits.Load() != 3 {
+		t.Fatalf("pageHits = %d, want 3 (initial + 2 retries)", pageHits.Load())
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("elapsed = %v, expected Retry-After to be capped by MaxRetryDelay", elapsed)
+	}
+
+	// Non-retryable 404 must not retry.
+	var notFoundHits atomic.Int32
+	f.Client.Transport = handlerTransport(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		notFoundHits.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	if _, err := f.FetchDigest(context.Background(), "https://example.gov.in/missing"); err == nil {
+		t.Fatal("expected error for 404 response")
+	}
+	if notFoundHits.Load() != 1 {
+		t.Fatalf("404 was retried %d times, want 1", notFoundHits.Load())
+	}
+
+	// Exhausting MaxRetries on persistent 503 fails after MaxRetries+1 attempts.
+	var always503Hits atomic.Int32
+	f.MaxRetries = 1
+	f.Client.Transport = handlerTransport(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		always503Hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	if _, err := f.FetchDigest(context.Background(), "https://example.gov.in/down"); err == nil {
+		t.Fatal("expected error after exhausting retries on 503")
+	}
+	if always503Hits.Load() != 2 {
+		t.Fatalf("always503Hits = %d, want 2 (1 initial + 1 retry)", always503Hits.Load())
+	}
+}
+
+func TestFetchDigestRetryRespectsContextCancel(t *testing.T) {
+	var hits atomic.Int32
+	f := NewFetcher([]string{"example.gov.in"})
+	f.MaxRetries = 3
+	f.BaseRetryDelay = 5 * time.Second
+	f.MaxRetryDelay = 5 * time.Second
+	f.Client.Transport = handlerTransport(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		hits.Add(1)
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := f.FetchDigest(ctx, "https://example.gov.in/slow")
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d, want 1 before deadline fired", hits.Load())
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("cancel took %v, expected prompt abort during backoff wait", elapsed)
+	}
+}
+
+func TestCheckRobotsSingleflightConcurrentOrigin(t *testing.T) {
+	const workers = 8
+	var robotsHits atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	f := NewFetcher([]string{"example.gov.in"})
+	f.Client.Transport = handlerTransport(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			if robotsHits.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("User-agent: *\nAllow: /\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok " + r.URL.Path))
+	}))
+
+	urls := make([]string, workers)
+	for i := 0; i < workers; i++ {
+		urls[i] = "https://example.gov.in/p" + strconv.Itoa(i)
+	}
+
+	var results []Observation
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		results = CheckURLs(context.Background(), f, urls, workers, 0)
+	}()
+
+	<-entered
+	// Give the sibling workers a brief window to pile onto the in-flight origin.
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if got := robotsHits.Load(); got != 1 {
+		t.Fatalf("concurrent /robots.txt fetches = %d, want 1 (singleflight)", got)
+	}
+	if len(results) != workers {
+		t.Fatalf("observations = %d, want %d", len(results), workers)
+	}
+	for _, obs := range results {
+		if obs.Status != "ok" {
+			t.Fatalf("unexpected observation failure for %s: %s", obs.URL, obs.Status)
+		}
+	}
+}
+
+func TestRetryAfterDelayBoundsAndParsing(t *testing.T) {
+	maxDelay := 500 * time.Millisecond
+	baseDelay := 100 * time.Millisecond
+
+	if got := retryAfterDelay("0", 0, baseDelay, maxDelay); got != 0 {
+		t.Fatalf("Retry-After=0 -> %v, want 0", got)
+	}
+	if got := retryAfterDelay("120", 0, baseDelay, maxDelay); got != maxDelay {
+		t.Fatalf("Retry-After=120 -> %v, want cap %v", got, maxDelay)
+	}
+	future := time.Now().Add(10 * time.Second).UTC().Format(http.TimeFormat)
+	if got := retryAfterDelay(future, 0, baseDelay, maxDelay); got != maxDelay {
+		t.Fatalf("future HTTP-date -> %v, want cap %v", got, maxDelay)
+	}
+	past := time.Now().Add(-10 * time.Second).UTC().Format(http.TimeFormat)
+	if got := retryAfterDelay(past, 0, baseDelay, maxDelay); got != 0 {
+		t.Fatalf("past HTTP-date -> %v, want 0", got)
+	}
+	if got := retryAfterDelay("", 1, baseDelay, maxDelay); got != 200*time.Millisecond {
+		t.Fatalf("empty Retry-After attempt 1 -> %v, want 200ms", got)
+	}
+	if got := retryAfterDelay("bogus", 4, baseDelay, maxDelay); got != maxDelay {
+		t.Fatalf("attempt 4 exponential backoff -> %v, want cap %v", got, maxDelay)
 	}
 }

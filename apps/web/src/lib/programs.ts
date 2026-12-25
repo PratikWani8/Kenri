@@ -31,8 +31,19 @@ export interface Program {
 export const programs: readonly Program[] = [];
 export const updates: ReadonlyArray<{ title: string; region: string; summary: string; date: string; source: string }> = [];
 
-export function displayDate(date: string) {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
-  }).format(new Date(`${date}T00:00:00Z`));
+export function displayDate(date: string, locale?: string) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    return date;
+  }
+  const tag = typeof locale === "string" && locale.trim() ? locale.trim() : "en-GB";
+  try {
+    return new Intl.DateTimeFormat(tag, {
+      day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+    }).format(parsed);
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+    }).format(parsed);
+  }
 }

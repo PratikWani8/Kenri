@@ -102,7 +102,10 @@ test("formatRequirementCell renders readable requirement summaries", () => {
 
 test("workspace-account wires saved program comparison without duplicate storage", () => {
   const account = fs.readFileSync("apps/web/src/app/workspace/workspace-account.tsx", "utf8");
-  assert.match(account, /Compare saved programs/);
-  assert.match(account, /Clear comparison/);
+  const en = JSON.parse(fs.readFileSync("apps/web/src/i18n/en.json", "utf8"));
+  assert.match(account, /t\("workspace\.compare_heading"\)/);
+  assert.match(account, /t\("workspace\.clear_comparison"\)/);
+  assert.equal(en["workspace.compare_heading"], "Compare saved programs");
+  assert.equal(en["workspace.clear_comparison"], "Clear comparison");
   assert.doesNotMatch(account, /localStorage|sessionStorage|indexedDB/);
 });

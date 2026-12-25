@@ -101,3 +101,165 @@ func TestDiffIdenticalIsQuiet(t *testing.T) {
 		t.Fatalf("identical docs produced %v", report.Lines)
 	}
 }
+
+// docWithResident adds a "resident" bool input and a require criterion on it.
+func docWithResident(tests []rpfile.TestCase) *rpfile.Document {
+	d := doc(100, tests)
+	d.Rulepack.Inputs = append(d.Rulepack.Inputs, engine.InputSpec{ID: "resident", Type: "bool", Mutable: true})
+	d.Rulepack.Criteria = append(d.Rulepack.Criteria, engine.Criterion{
+		ID: "resident", Kind: "require", When: "resident", Source: "notif", Clause: "2(a)",
+	})
+	return d
+}
+
+func findTest(t *testing.T, r Report, name string) TestDiff {
+	t.Helper()
+	for _, td := range r.Tests {
+		if td.Name == name {
+			return td
+		}
+	}
+	t.Fatalf("test %q not in report %+v", name, r.Tests)
+	return TestDiff{}
+}
+
+func TestDiffReportsCriterionFlipWhileIneligible(t *testing.T) {
+	// income 150 > cap 100 fails income-cap; enrolled false fails enrolled.
+	failing := rpfile.TestCase{Name: "both fail", AsOf: "2026-06-01", Expect: "ineligible",
+		Given: engine.Inputs{"income": int64(150), "enrolled": false}}
+	oldDoc := doc(100, []rpfile.TestCase{failing})
+	newDoc := doc(200, []rpfile.TestCase{failing}) // income now passes, enrolled still fails
+
+	report, err := diffDocuments(oldDoc, newDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report.Lines, "\n")
+	for _, want := range []string{
+		"CHANGED [both fail]: ineligible (outcome unchanged)",
+		"CRITERION [both fail] income-cap: true -> false",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "CRITERION [both fail] enrolled") {
+		t.Errorf("unchanged criterion reported:\n%s", joined)
+	}
+	if report.Changed != 1 || report.Gained != 0 || report.Lost != 0 {
+		t.Errorf("changed=%d gained=%d lost=%d", report.Changed, report.Gained, report.Lost)
+	}
+	td := findTest(t, report, "both fail")
+	if td.Status != "changed" || td.OutcomeChanged || td.OldOutcome != "ineligible" || td.NewOutcome != "ineligible" {
+		t.Errorf("unexpected entry %+v", td)
+	}
+	if len(td.Criteria) != 1 || td.Criteria[0] != (CriterionChange{ID: "income-cap", Old: "true", New: "false"}) {
+		t.Errorf("criteria = %+v", td.Criteria)
+	}
+}
+
+func TestDiffReportsMissingInputsChangeWhileNeedsInfo(t *testing.T) {
+	// income omitted: needs_info [income]. Adding a resident requirement
+	// makes it needs_info [income, resident].
+	missing := rpfile.TestCase{Name: "no income", AsOf: "2026-06-01", Expect: "needs_info",
+		Given: engine.Inputs{"enrolled": true}}
+	oldDoc := doc(100, []rpfile.TestCase{missing})
+	newDoc := docWithResident([]rpfile.TestCase{missing})
+
+	report, err := diffDocuments(oldDoc, newDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report.Lines, "\n")
+	for _, want := range []string{
+		"CHANGED [no income]: needs_info (outcome unchanged)",
+		"CRITERION [no income] resident: absent -> unknown",
+		"MISSING_INPUTS [no income]: [income] -> [income, resident]",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in:\n%s", want, joined)
+		}
+	}
+	if report.Changed != 1 {
+		t.Errorf("changed=%d", report.Changed)
+	}
+	td := findTest(t, report, "no income")
+	if td.MissingInputs == nil || strings.Join(td.MissingInputs.Added, ",") != "resident" || len(td.MissingInputs.Removed) != 0 {
+		t.Errorf("missing_inputs change = %+v", td.MissingInputs)
+	}
+}
+
+func TestDiffOutcomeChangeIncludesCriterionDetails(t *testing.T) {
+	oldDoc := doc(200, []rpfile.TestCase{tc("at 150", 150, "eligible")})
+	newDoc := doc(100, []rpfile.TestCase{tc("at 150", 150, "eligible")})
+	report, err := diffDocuments(oldDoc, newDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report.Lines, "\n")
+	if !strings.Contains(joined, "CHANGED [at 150]: eligible -> ineligible") ||
+		!strings.Contains(joined, "CRITERION [at 150] income-cap: false -> true") {
+		t.Errorf("unexpected lines:\n%s", joined)
+	}
+	if report.Changed != 1 || report.Lost != 1 {
+		t.Errorf("changed=%d lost=%d", report.Changed, report.Lost)
+	}
+	if td := findTest(t, report, "at 150"); !td.OutcomeChanged || td.Status != "changed" {
+		t.Errorf("unexpected entry %+v", td)
+	}
+}
+
+func TestDiffMissingInputsHelpers(t *testing.T) {
+	if diffMissingInputs(nil, []string{}) != nil {
+		t.Error("nil and empty should be equal")
+	}
+	if diffMissingInputs([]string{"b", "a"}, []string{"a", "b"}) != nil {
+		t.Error("order should not matter")
+	}
+	c := diffMissingInputs([]string{"a", "b"}, []string{"b", "c"})
+	if c == nil || strings.Join(c.Added, ",") != "c" || strings.Join(c.Removed, ",") != "a" ||
+		strings.Join(c.Old, ",") != "a,b" || strings.Join(c.New, ",") != "b,c" {
+		t.Errorf("unexpected change %+v", c)
+	}
+	if triString(engine.TriUnknown) != "unknown" || triString(engine.Tri(9)) != "tri(9)" {
+		t.Error("triString mismatch")
+	}
+}
+
+func TestDiffIdenticalHasUnchangedEntries(t *testing.T) {
+	d := doc(100, []rpfile.TestCase{tc("at cap", 100, "eligible")})
+	report, err := diffDocuments(d, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Tests) != 1 || report.Tests[0].Status != "unchanged" || len(report.Tests[0].Criteria) != 0 {
+		t.Fatalf("unexpected entries %+v", report.Tests)
+	}
+}
+
+func TestDiffNotInForceAndRemovedTestsSkipDetailNoise(t *testing.T) {
+	early := rpfile.TestCase{Name: "early", AsOf: "2026-01-01", Expect: "not_in_force",
+		Given: engine.Inputs{"income": int64(50), "enrolled": true}}
+	oldDoc := doc(100, []rpfile.TestCase{early, tc("kept", 50, "eligible"), tc("gone", 60, "eligible")})
+	newDoc := doc(100, []rpfile.TestCase{early, tc("kept", 50, "eligible")})
+	newDoc.Rulepack.Criteria = newDoc.Rulepack.Criteria[:1] // drop "enrolled" criterion
+	report, err := diffDocuments(oldDoc, newDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report.Lines, "\n")
+	if strings.Contains(joined, "CRITERION [early]") {
+		t.Errorf("not_in_force test should not list absent criteria:\n%s", joined)
+	}
+	if strings.Contains(joined, "CRITERION [gone]") {
+		t.Errorf("removed test with unchanged outcome should not list details:\n%s", joined)
+	}
+	// "kept" stays in both versions and loses the enrolled criterion result.
+	if !strings.Contains(joined, "CHANGED [kept]: eligible (outcome unchanged)") ||
+		!strings.Contains(joined, "CRITERION [kept] enrolled: true -> absent") {
+		t.Errorf("expected criterion removal for kept test:\n%s", joined)
+	}
+	if report.Changed != 1 {
+		t.Errorf("changed=%d\n%s", report.Changed, joined)
+	}
+}

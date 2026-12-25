@@ -15,6 +15,35 @@ type Money struct {
 	Currency string `json:"currency"`
 }
 
+func asMoney(v any) (Money, bool) {
+	switch m := v.(type) {
+	case Money:
+		return m, true
+	case *Money:
+		if m == nil {
+			return Money{}, false
+		}
+		return *m, true
+	case map[string]any:
+		rawAmt, hasAmt := m["amount"]
+		rawCur, hasCur := m["currency"]
+		if !hasAmt || !hasCur {
+			return Money{}, false
+		}
+		amt, ok := toInt64(rawAmt)
+		if !ok {
+			return Money{}, false
+		}
+		cur, ok := rawCur.(string)
+		if !ok {
+			return Money{}, false
+		}
+		return Money{Amount: amt, Currency: cur}, true
+	default:
+		return Money{}, false
+	}
+}
+
 // Decimal represents a fixed-point decimal value scaled by 10^Scale (no IEEE-754 floats).
 type Decimal struct {
 	Scaled int64 `json:"scaled"`

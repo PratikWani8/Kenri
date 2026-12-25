@@ -1,0 +1,156 @@
+{
+  "version": "1.0.0",
+  "rulepack": {
+    "schema_version": 1,
+    "id": "in.example.money-household",
+    "version": "0.1.0",
+    "status": "draft",
+    "jurisdiction": "IN",
+    "authority": "Example Welfare Board (synthetic)",
+    "effective": {
+      "from": "2026-01-01"
+    },
+    "inputs": [
+      {
+        "id": "household_income",
+        "type": "money"
+      },
+      {
+        "id": "members",
+        "type": "list<person>"
+      }
+    ],
+    "parameters": [
+      {
+        "id": "income_cap",
+        "type": "money",
+        "values": [
+          {
+            "from": "2026-01-01",
+            "value": {
+              "amount": 500000,
+              "currency": "INR"
+            }
+          }
+        ],
+        "source": "notif",
+        "clause": "2(a)"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "income-cap",
+        "kind": "exclude",
+        "when": "household_income > income_cap",
+        "source": "notif",
+        "clause": "2(a)"
+      },
+      {
+        "id": "min-members",
+        "kind": "require",
+        "when": "count(members) >= 2",
+        "source": "notif",
+        "clause": "2(b)"
+      },
+      {
+        "id": "member-income-sum",
+        "kind": "exclude",
+        "when": "sum(members, \"income\") > 500000",
+        "source": "notif",
+        "clause": "2(c)"
+      },
+      {
+        "id": "has-senior",
+        "kind": "require",
+        "when": "any(members, \"is_senior\")",
+        "source": "notif",
+        "clause": "2(d)"
+      },
+      {
+        "id": "all-resident",
+        "kind": "require",
+        "when": "all(members, \"resident\")",
+        "source": "notif",
+        "clause": "2(e)"
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "name": "eligible_household_matching_currency",
+      "scheme_id": "in.example.money-household",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "household_income": {
+          "amount": 450000,
+          "currency": "INR"
+        },
+        "members": [
+          {
+            "income": 200000,
+            "is_senior": true,
+            "resident": true
+          },
+          {
+            "income": 250000,
+            "is_senior": false,
+            "resident": true
+          }
+        ]
+      },
+      "expected_outcome": "eligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "aefc021d2b8b0c2a5eb815ecff4507b4bd77d3f5a47b567ccaa002bfe33d83af",
+      "expected_decision_digest": "cb9f46cb9d27e225aa7e8e69b87e4a43601638c2f99b4c0e25652a8234a6dd3a"
+    },
+    {
+      "name": "k3_household_all_false_overrides_missing_fields",
+      "scheme_id": "in.example.money-household",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "household_income": {
+          "amount": 200000,
+          "currency": "INR"
+        },
+        "members": [
+          {
+            "income": 100000,
+            "is_senior": true
+          },
+          {
+            "income": 100000,
+            "resident": false
+          }
+        ]
+      },
+      "expected_outcome": "ineligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "aefc021d2b8b0c2a5eb815ecff4507b4bd77d3f5a47b567ccaa002bfe33d83af",
+      "expected_decision_digest": "c4bde94fe26314c1f2bae175e15d585c9698ad7b713db9dbe518acfdf7a19e9a"
+    },
+    {
+      "name": "money_currency_mismatch_returns_error",
+      "scheme_id": "in.example.money-household",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "household_income": {
+          "amount": 450000,
+          "currency": "USD"
+        },
+        "members": [
+          {
+            "income": 200000,
+            "is_senior": true,
+            "resident": true
+          },
+          {
+            "income": 250000,
+            "is_senior": false,
+            "resident": true
+          }
+        ]
+      },
+      "expected_error": "currency mismatch"
+    }
+  ]
+}

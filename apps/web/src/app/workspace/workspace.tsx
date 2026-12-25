@@ -21,6 +21,7 @@ import {
   type Role,
   type Status,
 } from "../../lib/workspace-revisions";
+import { useI18n } from "../locale-provider";
 import { Icon } from "../ui-icon";
 import { WorkspaceAccount } from "./workspace-account";
 import { WorkspaceTools } from "./workspace-tools";
@@ -85,6 +86,7 @@ const fields: Array<{ key: TextField; label: string; min: number; max: number }>
 ];
 
 export function Workspace() {
+  const { t } = useI18n();
   const [client, setClient] = useState<SupabaseClient>();
   const [session, setSession] = useState<Session | null>();
   const [error, setError] = useState("");
@@ -111,14 +113,14 @@ export function Workspace() {
     return () => subscription.unsubscribe();
   }, []);
 
-  if (!workspaceKey) return <section className="panel"><h2>Workspace is unavailable</h2><p>This deployment has not connected a Supabase project.</p></section>;
-  if (session === undefined || !client) return <p role="status">Checking your session…</p>;
+  if (!workspaceKey) return <section className="panel"><h2>{t("workspace.unavailable_heading")}</h2><p>{t("workspace.unavailable_body")}</p></section>;
+  if (session === undefined || !client) return <p role="status">{t("workspace.checking_session")}</p>;
 
   if (!session) {
     return (
       <section className="panel workspace-login">
-        <h2>{pendingProgram ? "Sign in to save this program" : "Sign in to your workspace"}</h2>
-        <p>{pendingProgram ? "After sign-in, confirm the selected program to add it to your private list." : "Save programs with a free account or start contributing to the directory."}</p>
+        <h2>{pendingProgram ? t("workspace.sign_in_to_save") : t("workspace.sign_in_heading")}</h2>
+        <p>{pendingProgram ? t("workspace.sign_in_save_body") : t("workspace.sign_in_body")}</p>
         {error && <p role="alert">{error}</p>}
         <button className="primary" type="button" onClick={async () => {
           setError("");
@@ -127,7 +129,7 @@ export function Workspace() {
             options: { redirectTo: window.location.origin + "/workspace/" },
           });
           if (loginError) setError(loginError.message);
-        }}>Continue with GitHub <Icon name="arrow" /></button>
+        }}>{t("workspace.continue_github")} <Icon name="arrow" /></button>
       </section>
     );
   }
@@ -144,6 +146,7 @@ export function Workspace() {
 function Dashboard({ client, pendingProgram, onClearProgram }: {
   client: SupabaseClient; pendingProgram?: string; onClearProgram: () => void;
 }) {
+  const { dir, t } = useI18n();
   const [member, setMember] = useState<Member>();
   const [members, setMembers] = useState<Member[]>([]);
   const [memberView, setMemberView] = useState<MemberView<Role>>({ search: "", role: "", page: 0 });
@@ -401,38 +404,39 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
     <>
       <div className="panel workspace-toolbar">
         <div>{view && member ? <>
-          <p className="eyebrow">{member.display_name} · {view.label}</p>
-          <h2>{view.heading}</h2><p>{view.description}</p>
-        </> : <p role="status">Loading workspace…</p>}</div>
+          <p className="eyebrow">{member.display_name} · {t(`workspace.role_${member.role}_label`)}</p>
+          <h2>{t(`workspace.role_${member.role}_heading`)}</h2><p>{t(`workspace.role_${member.role}_desc`)}</p>
+        </> : <p role="status">{t("workspace.loading")}</p>}</div>
         <div className="actions">
-          <button className="secondary" type="button" disabled={busy} onClick={() => { setError(""); setRefresh((value) => value + 1); }}>Refresh</button>
+          <button className="secondary" type="button" disabled={busy} onClick={() => { setError(""); setRefresh((value) => value + 1); }}>{t("workspace.refresh")}</button>
           <button className="secondary" type="button" disabled={busy} onClick={() => {
-            if (leaveEditor()) void run(() => client.auth.signOut({ scope: "local" }), "Signed out.");
-          }}>Sign out</button>
+            if (leaveEditor()) void run(() => client.auth.signOut({ scope: "local" }), t("workspace.signed_out"));
+          }}>{t("workspace.sign_out")}</button>
         </div>
       </div>
       {error && <p className="checker-message" role="alert">{error}</p>}
       {message && <p className="checker-message" role="status">{message}</p>}
       {showEditorial && (() => {
         const tabs: Array<{ id: "submissions" | "live" | "builder" | "imports" | "team" | "account"; label: string }> = [
-          { id: "submissions", label: `${member.role === "contributor" ? "My submissions" : "Editorial queue"} (${total})` },
-          { id: "live", label: `Live listings (${livePrograms.length})` },
-          { id: "builder", label: "Scheme builder" },
-          { id: "imports", label: `Source imports (${inbox.length})` },
-          ...(isAdmin(member.role) ? [{ id: "team" as const, label: `Team & audit (${memberCount})` }] : []),
-          { id: "account", label: "Account & saved" },
+          { id: "submissions", label: `${member.role === "contributor" ? t("workspace.tab_my_submissions") : t("workspace.tab_editorial_queue")} (${total})` },
+          { id: "live", label: `${t("workspace.tab_live_listings")} (${livePrograms.length})` },
+          { id: "builder", label: t("workspace.tab_scheme_builder") },
+          { id: "imports", label: `${t("workspace.tab_source_imports")} (${inbox.length})` },
+          ...(isAdmin(member.role) ? [{ id: "team" as const, label: `${t("workspace.tab_team_audit")} (${memberCount})` }] : []),
+          { id: "account", label: t("workspace.tab_account_saved") },
         ];
         return (
           <div
             className="workspace-nav"
             role="tablist"
-            aria-label="Workspace sections"
+            aria-label={t("workspace.sections_label")}
             onKeyDown={(event) => {
-              const currentIndex = tabs.findIndex((t) => t.id === workspaceTab);
+              const currentIndex = tabs.findIndex((tabItem) => tabItem.id === workspaceTab);
               if (currentIndex === -1) return;
               let nextIndex = -1;
-              if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
-              else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+              const step = dir === "rtl" ? -1 : 1;
+              if (event.key === "ArrowRight") nextIndex = (currentIndex + step + tabs.length) % tabs.length;
+              else if (event.key === "ArrowLeft") nextIndex = (currentIndex - step + tabs.length) % tabs.length;
               else if (event.key === "Home") nextIndex = 0;
               else if (event.key === "End") nextIndex = tabs.length - 1;
               if (nextIndex === -1) return;
@@ -442,18 +446,18 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
               document.getElementById(`workspace-tab-${nextTab.id}`)?.focus();
             }}
           >
-            {tabs.map((t) => (
+            {tabs.map((tabItem) => (
               <button
-                key={t.id}
-                id={`workspace-tab-${t.id}`}
+                key={tabItem.id}
+                id={`workspace-tab-${tabItem.id}`}
                 type="button"
                 role="tab"
-                aria-selected={workspaceTab === t.id}
-                aria-controls={`workspace-panel-${t.id}`}
-                tabIndex={workspaceTab === t.id ? 0 : -1}
-                onClick={() => setWorkspaceTab(t.id)}
+                aria-selected={workspaceTab === tabItem.id}
+                aria-controls={`workspace-panel-${tabItem.id}`}
+                tabIndex={workspaceTab === tabItem.id ? 0 : -1}
+                onClick={() => setWorkspaceTab(tabItem.id)}
               >
-                {t.label}
+                {tabItem.label}
               </button>
             ))}
           </div>
@@ -461,11 +465,11 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
       })()}
       {member?.role === "user" && (
         <section className="panel workspace-members">
-          <h2>Help maintain the directory</h2>
-          <p>Submit official sources and get feedback from an independent reviewer.</p>
+          <h2>{t("workspace.start_contributing_heading")}</h2>
+          <p>{t("workspace.start_contributing_body")}</p>
           <button className="secondary" type="button" disabled={busy} onClick={() => void run(
-            () => client.rpc("workspace_start_contributing"), "Contributor tools are ready.",
-          )}>Start contributing</button>
+            () => client.rpc("workspace_start_contributing"), t("workspace.start_contributing_done"),
+          )}>{t("workspace.start_contributing_button")}</button>
         </section>
       )}
       {showEditorial && (
@@ -826,10 +830,10 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
       )}
       {showEditorial && workspaceTab === "live" && (
         <section id="workspace-panel-live" role="tabpanel" aria-labelledby="workspace-tab-live" className="panel workspace-members">
-          <h2>Live listings</h2>
-          <p>Start a revision draft for a published listing. The live version remains visible and keeps its existing ID and links until an approved revision is published.</p>
-          <label>Filter live listings
-            <input type="search" value={liveQuery} onChange={(event) => setLiveQuery(event.currentTarget.value)} placeholder="Search by title, region, category, or authority…" />
+          <h2>{t("workspace.live_heading")}</h2>
+          <p>{t("workspace.live_description")}</p>
+          <label>{t("workspace.live_filter_label")}
+            <input type="search" value={liveQuery} onChange={(event) => setLiveQuery(event.currentTarget.value)} placeholder={t("workspace.live_filter_placeholder")} />
           </label>
           {filteredLive.length ? <ul className="workspace-imports">
             {filteredLive.map((live) => (
@@ -838,16 +842,16 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                   <a href={programDetailHref(live.id)} rel="noreferrer">{live.title}</a>
                   <small> · {live.region} · {live.category} · v{live.live_version ?? 1}</small>
                 </span>
-                <button type="button" className="secondary" disabled={busy} onClick={() => startRevision(live)}>Draft revision</button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => startRevision(live)}>{t("workspace.live_draft_revision")}</button>
               </li>
             ))}
-          </ul> : <p>{livePrograms.length ? "No live listings match your filter." : "No published live listings yet."}</p>}
+          </ul> : <p>{livePrograms.length ? t("workspace.live_no_match") : t("workspace.live_empty")}</p>}
         </section>
       )}
       {showEditorial && workspaceTab === "imports" && (
         <section id="workspace-panel-imports" role="tabpanel" aria-labelledby="workspace-tab-imports" className="panel workspace-members">
-          <h2>Source import queue</h2>
-          <p>Review imported guides before claiming one as a private draft. Imported provenance is shown; verify the official source independently before submitting it.</p>
+          <h2>{t("workspace.imports_heading")}</h2>
+          <p>{t("workspace.imports_description")}</p>
           {inbox.length ? <ul className="workspace-imports">
             {inbox.map((candidate) => <li key={candidate.source}>
               <span><a href={candidate.source} rel="noreferrer">{candidate.title}</a><small> · {candidate.category} · {candidate.authority} ({candidate.region})</small></span>
@@ -865,31 +869,31 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                   }
                   return response;
                 }, "Source claimed as a draft.");
-              }}>Claim draft</button>
+              }}>{t("workspace.imports_claim_draft")}</button>
             </li>)}
-          </ul> : <p>No unclaimed guides are available.</p>}
+          </ul> : <p>{t("workspace.imports_empty")}</p>}
         </section>
       )}
       {member && isAdmin(member.role) && workspaceTab === "team" && (
         <div id="workspace-panel-team" role="tabpanel" aria-labelledby="workspace-tab-team">
         <section className="panel workspace-members" id="workspace-team">
-          <h2>Members and roles</h2>
-          <p>Assign member, contributor, moderator, reviewer, or administrator access.</p>
+          <h2>{t("workspace.team_heading")}</h2>
+          <p>{t("workspace.team_description")}</p>
           <div className="actions">
             {roleOptions.map((r) => (
               <span key={r} className="tag">
-                {roles[r].label}: {members.filter((m) => m.role === r).length}
+                {t(`workspace.role_${r}_label`)}: {members.filter((m) => m.role === r).length}
               </span>
             ))}
           </div>
           <div className="filters">
-            <label>Search members
-              <input type="search" value={memberSearchInput} maxLength={80} onChange={(e) => setMemberSearchInput(e.target.value)} placeholder="Filter by display name…" />
+            <label>{t("workspace.team_search_label")}
+              <input type="search" value={memberSearchInput} maxLength={80} onChange={(e) => setMemberSearchInput(e.target.value)} placeholder={t("workspace.team_search_placeholder")} />
             </label>
-            <label>Filter by role
+            <label>{t("workspace.team_filter_label")}
               <select value={memberView.role} onChange={(e) => setMemberView((view) => changeMemberView(view, { role: e.target.value as Role | "" }))}>
-                <option value="">All roles</option>
-                {roleOptions.map((role) => <option key={role} value={role}>{roles[role].label}</option>)}
+                <option value="">{t("workspace.team_all_roles")}</option>
+                {roleOptions.map((role) => <option key={role} value={role}>{t(`workspace.role_${role}_label`)}</option>)}
               </select>
             </label>
           </div>
@@ -902,18 +906,18 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
             }}>
               <p>{person.display_name}</p>
               {person.id === member.id || (member.role === "admin" && isAdmin(person.role)) ?
-                <span className="tag">{roles[person.role].label}{person.id === member.id ? " · You" : ""}</span> : <>
-                <label>Role<select name="role" defaultValue={person.role}>
+                <span className="tag">{t(`workspace.role_${person.role}_label`)}{person.id === member.id ? " · You" : ""}</span> : <>
+                <label>{t("workspace.role_field_label")}<select name="role" defaultValue={person.role}>
                   {roleOptions.filter((role) => member.role === "master_admin" || !isAdmin(role)).map((role) =>
-                    <option key={role} value={role}>{roles[role].label}</option>)}
+                    <option key={role} value={role}>{t(`workspace.role_${role}_label`)}</option>)}
                 </select></label>
-                <button className="secondary" type="submit" disabled={busy}>Update role</button>
+                <button className="secondary" type="submit" disabled={busy}>{t("workspace.team_update_role")}</button>
               </>}
             </form>
           ))}
           {(memberView.page > 0 || memberMatches > memberPageSize) && <div className="actions workspace-pagination" aria-label="Member pagination">
-            <button className="secondary" type="button" disabled={busy || memberView.page === 0} onClick={() => setMemberView((view) => ({ ...view, page: view.page - 1 }))}>Previous members</button>
-            <button className="secondary" type="button" disabled={busy || (memberView.page + 1) * memberPageSize >= memberMatches} onClick={() => setMemberView((view) => ({ ...view, page: view.page + 1 }))}>Next members</button>
+            <button className="secondary" type="button" disabled={busy || memberView.page === 0} onClick={() => setMemberView((view) => ({ ...view, page: view.page - 1 }))}>{t("workspace.team_prev")}</button>
+            <button className="secondary" type="button" disabled={busy || (memberView.page + 1) * memberPageSize >= memberMatches} onClick={() => setMemberView((view) => ({ ...view, page: view.page + 1 }))}>{t("workspace.team_next")}</button>
           </div>}
         </section>
       {member?.role === "master_admin" && (

@@ -79,6 +79,53 @@ test('buildDeadlineICS folds on octet boundaries, not inside a UTF-8 character (
   assert.ok(ics.replace(/\r\n /g, '').includes('SUMMARY:' + summary), 'the folded summary does not unfold');
 });
 
+test('buildDeadlineICS rejects dates that do not exist (#297)', () => {
+  for (const dateISO of ['2026-02-31', '2026-13-45', '2023-02-29', '2026-04-31', '2026-00-10', 'not-a-date']) {
+    assert.throws(
+      () => buildDeadlineICS({ uid: 'kenri-123@local', summary: 'Deadline', description: 'ok', dateISO }),
+      /Invalid ISO date/,
+      `accepted invalid date: ${dateISO}`,
+    );
+  }
+});
+
+test('buildDeadlineICS emits DTEND as the next day, incl. leap and year rollover (#297)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok' };
+  assert.match(buildDeadlineICS({ ...base, dateISO: '2026-10-31' }), /DTEND;VALUE=DATE:20261101/);
+  assert.match(buildDeadlineICS({ ...base, dateISO: '2024-02-29' }), /DTEND;VALUE=DATE:20240301/);
+  assert.match(buildDeadlineICS({ ...base, dateISO: '2026-12-31' }), /DTEND;VALUE=DATE:20270101/);
+});
+
+test('buildDeadlineICS adds an optional VALARM reminder (#297)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok', dateISO: '2026-10-31' };
+  assert.ok(!buildDeadlineICS(base).includes('BEGIN:VALARM'), 'VALARM emitted without a reminder');
+  const ics = buildDeadlineICS({ ...base, reminderDaysBefore: 3 });
+  assert.match(ics, /BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P3D\r\nDESCRIPTION:Deadline\r\nEND:VALARM/);
+  assert.match(buildDeadlineICS({ ...base, reminderDaysBefore: 0 }), /TRIGGER:-P0D/);
+  for (const reminderDaysBefore of [-1, 1.5, '3']) {
+    assert.throws(() => buildDeadlineICS({ ...base, reminderDaysBefore }), /Invalid reminderDaysBefore/);
+  }
+});
+
+test('buildDeadlineICS handles edge years and reminder magnitudes (#297)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok' };
+  // Years below 0100 stay put and are zero-padded to four digits.
+  assert.match(buildDeadlineICS({ ...base, dateISO: '0099-01-02' }), /DTSTART;VALUE=DATE:00990102/);
+  assert.match(buildDeadlineICS({ ...base, dateISO: '0099-01-02' }), /DTEND;VALUE=DATE:00990103/);
+  // Mixed separators are neither contracted form.
+  for (const dateISO of ['2026-1031', '202610-31']) {
+    assert.throws(() => buildDeadlineICS({ ...base, dateISO }), /Invalid ISO date/);
+  }
+  // 9999-12-30 still works; 9999-12-31 has no representable DTEND.
+  assert.match(buildDeadlineICS({ ...base, dateISO: '9999-12-30' }), /DTEND;VALUE=DATE:99991231/);
+  assert.throws(() => buildDeadlineICS({ ...base, dateISO: '9999-12-31' }), /Invalid ISO date/);
+  // Huge reminders must not render in exponent notation.
+  assert.throws(
+    () => buildDeadlineICS({ ...base, dateISO: '2026-10-31', reminderDaysBefore: 1e21 }),
+    /Invalid reminderDaysBefore/,
+  );
+});
+
 test('mapProfileToForm maps declarative form-template fields', () => {
   const tpl = JSON.parse(fs.readFileSync('packages/form-templates/in.example.merit-scholarship.json', 'utf8'));
   const out = mapProfileToForm(tpl, { dob: '2007-01-01', annual_family_income: 500000, enrolled: true }, { decision_digest: 'abc' });

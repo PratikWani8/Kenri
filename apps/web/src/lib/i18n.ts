@@ -1,10 +1,12 @@
+import ar from "../i18n/ar.json" with { type: "json" };
 import bn from "../i18n/bn.json" with { type: "json" };
 import en from "../i18n/en.json" with { type: "json" };
 import es from "../i18n/es.json" with { type: "json" };
 import hi from "../i18n/hi.json" with { type: "json" };
 import ta from "../i18n/ta.json" with { type: "json" };
+import ur from "../i18n/ur.json" with { type: "json" };
 
-export const SUPPORTED_LOCALES = ["en", "hi", "bn", "ta", "es"] as const;
+export const SUPPORTED_LOCALES = ["en", "hi", "bn", "ta", "es", "ar", "ur"] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 export type TextDirection = "ltr" | "rtl";
@@ -29,6 +31,8 @@ export const LOCALE_METADATA: Record<Locale, LocaleMetadata> = {
   bn: { code: "bn", name: "Bengali", nativeName: "বাংলা", dir: "ltr" },
   ta: { code: "ta", name: "Tamil", nativeName: "தமிழ்", dir: "ltr" },
   es: { code: "es", name: "Spanish", nativeName: "Español", dir: "ltr" },
+  ar: { code: "ar", name: "Arabic", nativeName: "العربية", dir: "rtl" },
+  ur: { code: "ur", name: "Urdu", nativeName: "اردو", dir: "rtl" },
 };
 
 export const RTL_LOCALES: ReadonlySet<string> = new Set([
@@ -50,6 +54,8 @@ export const LOCALE_DICTIONARIES: Record<Locale, TranslationDictionary> = {
   bn,
   ta,
   es,
+  ar,
+  ur,
 };
 
 export function isSupportedLocale(value: unknown): value is Locale {

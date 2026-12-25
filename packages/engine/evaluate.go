@@ -57,7 +57,11 @@ func (c *CompiledRulepack) Evaluate(in Inputs, asOf string, opt Options) (Decisi
 	env := make(map[string]any, len(in)+len(rp.Parameters)+1)
 	env["as_of"] = asOf
 	for k, v := range in {
-		env[k] = v
+		if m, ok := asMoney(v); ok {
+			env[k] = m
+		} else {
+			env[k] = v
+		}
 	}
 	for _, spec := range rp.Inputs {
 		if spec.Type != "decimal" {
@@ -73,7 +77,11 @@ func (c *CompiledRulepack) Evaluate(in Inputs, asOf string, opt Options) (Decisi
 	}
 	for _, p := range rp.Parameters {
 		if v, ok := resolveParameterValue(p, asOf); ok {
-			env[p.ID] = v
+			if m, mok := asMoney(v); mok {
+				env[p.ID] = m
+			} else {
+				env[p.ID] = v
+			}
 		}
 	}
 

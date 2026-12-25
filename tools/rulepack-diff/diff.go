@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/SynthReaper/Kenri/packages/engine"
 	"github.com/SynthReaper/Kenri/packages/engine/rpfile"
@@ -19,6 +20,43 @@ type Report struct {
 	AddedTests   int
 	RemovedTests int
 	RenamedTests int
+
+	// Tests holds one structured entry per test case (in the same order as
+	// the test-related Lines) so JSON and Markdown output can be rendered
+	// without re-parsing the text lines.
+	Tests []TestDiff
+}
+
+// TestDiff is the per-test result of a comparison.
+type TestDiff struct {
+	Name string `json:"name"`
+	// Status is one of unchanged, changed, added, removed, renamed.
+	Status      string `json:"status"`
+	RenamedFrom string `json:"renamed_from,omitempty"`
+	OldOutcome  string `json:"old_outcome"`
+	NewOutcome  string `json:"new_outcome"`
+	// OutcomeChanged is true when the overall outcome flipped.
+	OutcomeChanged bool `json:"outcome_changed"`
+	// Criteria lists per-criterion result changes for this test.
+	Criteria []CriterionChange `json:"criteria,omitempty"`
+	// MissingInputs is set when the missing_inputs set changed.
+	MissingInputs *MissingInputsChange `json:"missing_inputs,omitempty"`
+}
+
+// CriterionChange records one criterion whose evaluated result differs.
+type CriterionChange struct {
+	ID string `json:"id"`
+	// Old and New are true, false, unknown, or absent (criterion not evaluated).
+	Old string `json:"old"`
+	New string `json:"new"`
+}
+
+// MissingInputsChange records a change to the missing_inputs set.
+type MissingInputsChange struct {
+	Old     []string `json:"old"`
+	New     []string `json:"new"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
 }
 
 // diffDocuments compares structure (effective window, inputs, parameters,
@@ -93,17 +131,143 @@ func diffDocuments(oldDoc, newDoc *rpfile.Document) (Report, error) {
 		if err != nil {
 			return r, fmt.Errorf("evaluate new rulepack for test %q: %w", name, err)
 		}
+		entry := TestDiff{Name: name, Status: "unchanged", OldOutcome: string(dOld.Outcome), NewOutcome: string(dNew.Outcome)}
+		switch {
+		case inOld && !inNew:
+			entry.Status = "removed"
+		case !inOld && inNew && renamedFrom[name] != "":
+			entry.Status, entry.RenamedFrom = "renamed", renamedFrom[name]
+		case !inOld && inNew:
+			entry.Status = "added"
+		}
+		criteriaChanges := diffCriteria(dOld.Criteria, dNew.Criteria)
+		missingChange := diffMissingInputs(dOld.MissingInputs, dNew.MissingInputs)
+		// A rulepack outside its effective window evaluates no criteria,
+		// so a not_in_force side would otherwise report every criterion as
+		// absent. Only compare details when both sides were in force.
+		if dOld.Outcome == engine.OutcomeNotInForce || dNew.Outcome == engine.OutcomeNotInForce {
+			criteriaChanges, missingChange = nil, nil
+		}
+		// Added/removed tests keep their existing reporting unless the
+		// outcome itself flipped.
+		if (entry.Status == "removed" || entry.Status == "added") && dOld.Outcome == dNew.Outcome {
+			criteriaChanges, missingChange = nil, nil
+		}
 		if dOld.Outcome != dNew.Outcome {
 			r.Changed++
+			if entry.Status == "unchanged" || entry.Status == "renamed" {
+				entry.Status = "changed"
+			}
+			entry.OutcomeChanged = true
 			r.Lines = append(r.Lines, fmt.Sprintf("CHANGED [%s]: %s -> %s", name, dOld.Outcome, dNew.Outcome))
 			if dNew.Outcome == engine.OutcomeEligible {
 				r.Gained++
 			} else if dOld.Outcome == engine.OutcomeEligible {
 				r.Lost++
 			}
+		} else if len(criteriaChanges) > 0 || missingChange != nil {
+			// The outcome is the same, but the reasons behind it moved:
+			// a different criterion now fails, or different inputs are
+			// missing. Reviewers must see this, so count it as changed.
+			r.Changed++
+			if entry.Status == "unchanged" || entry.Status == "renamed" {
+				entry.Status = "changed"
+			}
+			r.Lines = append(r.Lines, fmt.Sprintf("CHANGED [%s]: %s (outcome unchanged)", name, dOld.Outcome))
 		}
+		for _, c := range criteriaChanges {
+			r.Lines = append(r.Lines, fmt.Sprintf("  CRITERION [%s] %s: %s -> %s", name, c.ID, c.Old, c.New))
+		}
+		if missingChange != nil {
+			r.Lines = append(r.Lines, fmt.Sprintf("  MISSING_INPUTS [%s]: %s -> %s", name,
+				formatSet(missingChange.Old), formatSet(missingChange.New)))
+		}
+		entry.Criteria = criteriaChanges
+		entry.MissingInputs = missingChange
+		r.Tests = append(r.Tests, entry)
 	}
 	return r, nil
+}
+
+func triString(t engine.Tri) string {
+	switch t {
+	case engine.TriTrue:
+		return "true"
+	case engine.TriFalse:
+		return "false"
+	case engine.TriUnknown:
+		return "unknown"
+	}
+	return fmt.Sprintf("tri(%d)", int(t))
+}
+
+// diffCriteria compares per-criterion results by criterion ID. A criterion
+// evaluated on only one side is reported as absent on the other.
+func diffCriteria(oldRes, newRes []engine.CriterionResult) []CriterionChange {
+	oldByID := map[string]string{}
+	for _, c := range oldRes {
+		oldByID[c.ID] = triString(c.Result)
+	}
+	newByID := map[string]string{}
+	for _, c := range newRes {
+		newByID[c.ID] = triString(c.Result)
+	}
+	ids := map[string]bool{}
+	for id := range oldByID {
+		ids[id] = true
+	}
+	for id := range newByID {
+		ids[id] = true
+	}
+	var out []CriterionChange
+	for _, id := range sortedKeys(ids) {
+		o, inOld := oldByID[id]
+		n, inNew := newByID[id]
+		if !inOld {
+			o = "absent"
+		}
+		if !inNew {
+			n = "absent"
+		}
+		if o != n {
+			out = append(out, CriterionChange{ID: id, Old: o, New: n})
+		}
+	}
+	return out
+}
+
+// diffMissingInputs compares missing_inputs as sets. It returns nil when
+// both sides hold the same inputs.
+func diffMissingInputs(oldMissing, newMissing []string) *MissingInputsChange {
+	oldSet := map[string]bool{}
+	for _, m := range oldMissing {
+		oldSet[m] = true
+	}
+	newSet := map[string]bool{}
+	for _, m := range newMissing {
+		newSet[m] = true
+	}
+	change := &MissingInputsChange{Old: []string{}, New: []string{}}
+	for _, k := range sortedKeys(oldSet) {
+		change.Old = append(change.Old, k)
+		if !newSet[k] {
+			change.Removed = append(change.Removed, k)
+		}
+	}
+	for _, k := range sortedKeys(newSet) {
+		change.New = append(change.New, k)
+		if !oldSet[k] {
+			change.Added = append(change.Added, k)
+		}
+	}
+	if len(change.Added) == 0 && len(change.Removed) == 0 {
+		return nil
+	}
+	return change
+}
+
+func formatSet(items []string) string {
+	return "[" + strings.Join(items, ", ") + "]"
 }
 
 func testsByName(tests []rpfile.TestCase) map[string]rpfile.TestCase {

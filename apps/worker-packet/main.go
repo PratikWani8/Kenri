@@ -71,6 +71,7 @@ type WorkerMetrics struct {
 	RenderRequests atomic.Int64
 	RenderErrors   atomic.Int64
 	AuthFailures   atomic.Int64
+	Panics         atomic.Int64
 }
 
 // Render returns Prometheus text exposition for /metrics.
@@ -87,8 +88,11 @@ func (m *WorkerMetrics) Render() string {
 			"kenri_worker_render_errors_total %d\n"+
 			"# HELP kenri_worker_auth_failures_total Requests rejected by internal auth.\n"+
 			"# TYPE kenri_worker_auth_failures_total counter\n"+
-			"kenri_worker_auth_failures_total %d\n",
-		m.RenderRequests.Load(), m.RenderErrors.Load(), m.AuthFailures.Load(),
+			"kenri_worker_auth_failures_total %d\n"+
+			"# HELP kenri_worker_panics_total Handler panics recovered into a 500 response.\n"+
+			"# TYPE kenri_worker_panics_total counter\n"+
+			"kenri_worker_panics_total %d\n",
+		m.RenderRequests.Load(), m.RenderErrors.Load(), m.AuthFailures.Load(), m.Panics.Load(),
 	)
 }
 
@@ -409,6 +413,9 @@ type WorkerConfig struct {
 	Index     *TemplateIndex
 	IndexErr  error
 	Metrics   *WorkerMetrics
+	// LogWriter receives one payload-free access log line per request.
+	// Nil disables access logging; panic recovery is always on.
+	LogWriter io.Writer
 }
 
 // NewMux constructs the HTTP router for the packet worker using templateRoot.
@@ -530,7 +537,7 @@ func NewMuxWithConfig(cfg WorkerConfig) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	})
 
-	return mux
+	return withRecoveryAndAccessLog(mux, metrics, cfg.LogWriter)
 }
 
 func runCLI(templateRoot string, in io.Reader, out io.Writer) error {
@@ -629,6 +636,7 @@ func main() {
 		Index:     idx,
 		IndexErr:  idxErr,
 		Metrics:   &WorkerMetrics{},
+		LogWriter: os.Stderr,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

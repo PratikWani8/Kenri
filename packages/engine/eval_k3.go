@@ -265,8 +265,8 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			return knownVal(li/ri, lv.deps, rv.deps), nil
 		}
 	case "==", "!=", "<", "<=", ">", ">=":
-		if am, aok := lv.val.(Money); aok {
-			bm, bok := rv.val.(Money)
+		if am, aok := asMoney(lv.val); aok {
+			bm, bok := asMoney(rv.val)
 			if !bok {
 				return k3Val{}, fmt.Errorf("cannot compare money with non-money using %s", n.op)
 			}
@@ -276,7 +276,7 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			}
 			return knownVal(evalComparisonOp(n.op, cmp), lv.deps, rv.deps), nil
 		}
-		if _, bok := rv.val.(Money); bok {
+		if _, bok := asMoney(rv.val); bok {
 			return k3Val{}, fmt.Errorf("cannot compare non-money with money using %s", n.op)
 		}
 		cmp, ok := compareValues(lv.val, rv.val)
@@ -609,8 +609,8 @@ func evalComparisonOp(op string, cmp int) bool {
 }
 
 func compareValues(a, b any) (int, bool) {
-	if am, aok := a.(Money); aok {
-		bm, bok := b.(Money)
+	if am, aok := asMoney(a); aok {
+		bm, bok := asMoney(b)
 		if !bok {
 			return 0, false
 		}
@@ -620,7 +620,7 @@ func compareValues(a, b any) (int, bool) {
 		}
 		return cmp, true
 	}
-	if _, bok := b.(Money); bok {
+	if _, bok := asMoney(b); bok {
 		return 0, false
 	}
 	_, aIsDec := a.(Decimal)

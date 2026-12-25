@@ -14,6 +14,7 @@ Significant user-facing changes belong here. Release entries should use the rele
 
 ### Added
 
+- `rulepack-diff` reports per-criterion and `missing_inputs` changes even when the outcome is unchanged, and adds `--format json|markdown` output and a `--fail-on-lost` exit gate (#308).
 - TypeScript SDK: `index.d.mts` declarations for `KenriClient`, `KenriApiError` and the documented
   request/response types, plus `generatePacket` for `POST /v1/packets` (#218).
 - Global, dynamic benefits directory loaded from Supabase `workspace_live_programs` with local Go WebAssembly checks on `/programs/detail`.
