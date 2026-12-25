@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "বাল্ক CSV / JSON",
   "workspace.builder_tab_url": "URL এক্সট্র্যাক্টর",
   "workspace.builder_tab_rules": "যোগ্যতার নিয়ম",
-  "workspace.remove_from_comparison_button": "তুলনা থেকে সরান"
+  "workspace.remove_from_comparison_button": "তুলনা থেকে সরান",
+  "exports.download_summary": "সারাংশ ডাউনলোড করুন (.html)",
+  "exports.add_reminder": "পর্যালোচনার রিমাইন্ডার যোগ করুন (.ics)",
+  "exports.no_review_date": "এই তালিকার কোনো আসন্ন পর্যালোচনার তারিখ নেই, তাই ক্যালেন্ডার রিমাইন্ডার পাওয়া যাচ্ছে না।",
+  "exports.reminder_title": "হালনাগাদ নির্দেশনা দেখুন",
+  "exports.reminder_body": "এই তালিকাটি পর্যালোচনার সময় হয়েছে। বর্তমান নিয়মের জন্য সরকারি উৎস দেখুন।",
+  "why.heading": "এই ফলাফল কেন?",
+  "why.all_satisfied": "এখানে যাচাই করা প্রতিটি শর্ত পূরণ হয়েছে।",
+  "why.require_not_met": "এই আবশ্যক শর্তটি পূরণ হয়নি: {item}",
+  "why.exclusion_applies": "এই বর্জনের শর্তটি প্রযোজ্য: {item}",
+  "why.answer_needed": "সিদ্ধান্তের জন্য এই উত্তরটি প্রয়োজন: {item}",
+  "why.not_in_force": "কোনো শর্ত যাচাই করা হয়নি, কারণ নিয়মের এই সংস্করণ আজকের তারিখ অন্তর্ভুক্ত করে না।",
+  "why.read_aloud": "পড়ে শোনান",
+  "why.stop": "পড়া বন্ধ করুন",
+  "why.no_local_voice": "পড়ে শোনানোর জন্য আপনার ডিভাইসে এই ভাষার কণ্ঠ ইনস্টল থাকতে হবে। আপনার ফলাফল গোপন রাখতে অনলাইন কণ্ঠ ব্যবহার করা হয় না।"
 }

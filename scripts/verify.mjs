@@ -46,6 +46,7 @@ try {
   run(process.execPath, [
     "--test", "packages/consent/consent.test.mjs", "packages/packet/packet.test.mjs",
     "packages/sdk-ts/sdk.test.mjs", ".github/scripts/wocs-guard.test.js",
+    ".github/scripts/workflows.test.js",
   ]);
   run(process.platform === "win32" ? "python" : "python3", [
     "-m", "unittest", "discover", "-s", "packages/sdk-py",

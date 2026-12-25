@@ -3,9 +3,7 @@ on:
   pull_request:
     types: [opened]
 
-permissions:
-  pull-requests: write
-  issues: write
+permissions: {}
 
 env:
   GIT_DEFAULT_HASH: sha256
@@ -14,6 +12,9 @@ jobs:
   greet:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:

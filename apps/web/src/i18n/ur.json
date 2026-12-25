@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "بلک CSV / JSON",
   "workspace.builder_tab_url": "URL ایکسٹریکٹر",
   "workspace.builder_tab_rules": "اہلیت کے قواعد",
-  "workspace.remove_from_comparison_button": "موازنہ سے ہٹائیں"
+  "workspace.remove_from_comparison_button": "موازنہ سے ہٹائیں",
+  "exports.download_summary": "خلاصہ ڈاؤن لوڈ کریں (.html)",
+  "exports.add_reminder": "نظرثانی کی یاد دہانی شامل کریں (.ics)",
+  "exports.no_review_date": "اس اندراج کے لیے نظرثانی کی کوئی آئندہ تاریخ نہیں ہے، اس لیے کیلنڈر یاد دہانی دستیاب نہیں۔",
+  "exports.reminder_title": "تازہ ترین رہنمائی دیکھیں",
+  "exports.reminder_body": "اس اندراج کی نظرثانی کا وقت آ گیا ہے۔ موجودہ قواعد کے لیے سرکاری ذریعہ دیکھیں۔",
+  "why.heading": "یہ نتیجہ کیوں؟",
+  "why.all_satisfied": "یہاں جانچی گئی ہر شرط پوری ہوئی۔",
+  "why.require_not_met": "یہ لازمی شرط پوری نہیں ہوئی: {item}",
+  "why.exclusion_applies": "یہ استثنا لاگو ہوتا ہے: {item}",
+  "why.answer_needed": "فیصلے کے لیے اس جواب کی ضرورت ہے: {item}",
+  "why.not_in_force": "کوئی شرط نہیں جانچی گئی، کیونکہ قواعد کا یہ ورژن آج کی تاریخ کا احاطہ نہیں کرتا۔",
+  "why.read_aloud": "بلند آواز سے پڑھیں",
+  "why.stop": "پڑھنا بند کریں",
+  "why.no_local_voice": "بلند آواز سے پڑھنے کے لیے آپ کے آلے پر اس زبان کی آواز انسٹال ہونی چاہیے۔ آپ کا نتیجہ نجی رکھنے کے لیے آن لائن آوازیں استعمال نہیں کی جاتیں۔"
 }

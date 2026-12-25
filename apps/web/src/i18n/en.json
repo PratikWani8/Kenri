@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "Bulk CSV / JSON",
   "workspace.builder_tab_url": "URL Extractor",
   "workspace.builder_tab_rules": "Eligibility Rules",
-  "workspace.remove_from_comparison_button": "Remove from comparison"
+  "workspace.remove_from_comparison_button": "Remove from comparison",
+  "exports.download_summary": "Download summary (.html)",
+  "exports.add_reminder": "Add review reminder (.ics)",
+  "exports.no_review_date": "This listing has no upcoming review date, so a calendar reminder is not available.",
+  "exports.reminder_title": "Check for updated guidance",
+  "exports.reminder_body": "This listing is due for review. Check the official source for the current rules.",
+  "why.heading": "Why this result?",
+  "why.all_satisfied": "Every condition checked here was satisfied.",
+  "why.require_not_met": "This required condition was not met: {item}",
+  "why.exclusion_applies": "This exclusion applies: {item}",
+  "why.answer_needed": "An answer is needed to decide: {item}",
+  "why.not_in_force": "No conditions were checked, because this version of the rules does not cover today's date.",
+  "why.read_aloud": "Read aloud",
+  "why.stop": "Stop reading",
+  "why.no_local_voice": "Read-aloud needs a voice for this language installed on your device. Online voices are not used, to keep your result private."
 }

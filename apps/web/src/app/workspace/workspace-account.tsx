@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { fetchLivePrograms, programDetailHref, type LiveProgram } from "../../lib/cloud-programs";
 import { programs } from "../../lib/programs";
 import { useI18n } from "../locale-provider";
+import { ProgramExportButtons } from "../program-export-buttons";
 import {
   buildComparableProgram,
   comparePrograms,
@@ -171,6 +172,7 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
                 >
                   {isCompared ? t("workspace.in_comparison") : t("workspace.compare_button")}
                 </button>
+                {entry?.live && <ProgramExportButtons program={entry.live} />}
                 <button type="button" className="secondary" disabled={busy} onClick={() => toggleSave(key, true)} aria-label={`${t("workspace.remove_button")} ${entry?.title ?? t("workspace.listing_unavailable")}`}>{t("workspace.remove_button")}</button>
               </div></li>;
           })}</ul> : <p>{t("workspace.no_saved_programs")}</p>}

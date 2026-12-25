@@ -3,6 +3,7 @@
 import { VaultPanel } from "./vault-panel";
 import { EligibilityReceiptPanel } from "./eligibility-receipt-panel";
 import { CliffEffectCurve } from "./cliff-effect-curve";
+import { ResultExplanation } from "./result-explanation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { displayDate, type Check } from "../../../lib/programs";
 import { ensureWasmEngine, evaluateWithWasm, type WasmDecision } from "../../../lib/wasm-engine";
@@ -13,6 +14,7 @@ import {
   type SensitivityItem,
   type SensitivityRulepack,
 } from "../../../lib/what-if-sensitivity";
+import { explainDecision } from "../../../lib/result-explanation";
 import { Icon } from "../../ui-icon";
 import { useI18n } from "../../locale-provider";
 
@@ -333,6 +335,13 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
           </div>
         )}
       </section>
+      {decision && (
+        <ResultExplanation
+          intro={`${hypotheticalActive ? t("checker.hypothetical_eyebrow") : t("checker.result_eyebrow")}. ${t(outcomeKeys[decision.outcome])}.`}
+          reasons={explainDecision(decision, check, t)}
+          closing={t("checker.final_decision_note")}
+        />
+      )}
       {decision && (
         <section className="panel" aria-label={t("what_if.heading")}>
           <header className="checker-header">

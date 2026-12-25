@@ -4,8 +4,7 @@ on:
   schedule:
     - cron: "24 3 * * 1"
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: workspace-source-import
@@ -16,6 +15,8 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && vars.WORKSPACE_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
     env:
       GIT_DEFAULT_HASH: sha256
       WORKSPACE_ENABLED: "true"

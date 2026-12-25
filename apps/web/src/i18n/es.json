@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "CSV / JSON en lote",
   "workspace.builder_tab_url": "Extractor de URL",
   "workspace.builder_tab_rules": "Reglas de elegibilidad",
-  "workspace.remove_from_comparison_button": "Quitar de la comparación"
+  "workspace.remove_from_comparison_button": "Quitar de la comparación",
+  "exports.download_summary": "Descargar resumen (.html)",
+  "exports.add_reminder": "Añadir recordatorio de revisión (.ics)",
+  "exports.no_review_date": "Esta ficha no tiene una próxima fecha de revisión, por lo que no hay recordatorio de calendario disponible.",
+  "exports.reminder_title": "Consulta si hay orientación actualizada",
+  "exports.reminder_body": "Esta ficha debe revisarse. Consulta la fuente oficial para conocer las reglas vigentes.",
+  "why.heading": "¿Por qué este resultado?",
+  "why.all_satisfied": "Se cumplieron todas las condiciones verificadas aquí.",
+  "why.require_not_met": "No se cumplió esta condición obligatoria: {item}",
+  "why.exclusion_applies": "Se aplica esta exclusión: {item}",
+  "why.answer_needed": "Se necesita una respuesta para decidir: {item}",
+  "why.not_in_force": "No se verificó ninguna condición porque esta versión de las reglas no cubre la fecha de hoy.",
+  "why.read_aloud": "Leer en voz alta",
+  "why.stop": "Detener lectura",
+  "why.no_local_voice": "Para leer en voz alta, tu dispositivo debe tener instalada una voz en este idioma. No se usan voces en línea para mantener privado tu resultado."
 }

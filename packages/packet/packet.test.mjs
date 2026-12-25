@@ -238,3 +238,53 @@ test('serializeEligibilityReceipt rejects a private JWK', async () => {
   assert.throws(() => serializeEligibilityReceipt(receipt, { ...publicJwk, d: 'c2VjcmV0' }), TypeError);
   assert.ok(JSON.parse(serializeEligibilityReceipt(receipt, publicJwk)).public_key);
 });
+
+test('buildDeadlineICS stamps creation time, not the deadline (#262)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok', dateISO: '2026-10-31' };
+  assert.match(buildDeadlineICS({ ...base, dtStamp: '2026-01-02T03:04:05+05:30' }), /\r\nDTSTAMP:20260101T213405Z\r\n/);
+  assert.match(buildDeadlineICS({ ...base, dtStamp: new Date(Date.UTC(2026, 0, 2, 3, 4, 5, 678)) }), /\r\nDTSTAMP:20260102T030405Z\r\n/);
+  assert.ok(!buildDeadlineICS(base).includes('DTSTAMP:20261031'), 'DTSTAMP was fabricated from the deadline');
+  for (const dtStamp of ['nope', NaN, 8.64e15]) {
+    assert.throws(() => buildDeadlineICS({ ...base, dtStamp }), /Invalid dtStamp/);
+  }
+});
+
+test('buildDeadlineICS emits one VALARM per distinct reminder (#262)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok', dateISO: '2026-10-31' };
+  const triggers = (ics) => [...ics.matchAll(/TRIGGER:(\S+)/g)].map((match) => match[1]);
+  assert.deepEqual(triggers(buildDeadlineICS({ ...base, reminderDaysBefore: [7, 1, 7] })), ['-P7D', '-P1D']);
+  assert.deepEqual(triggers(buildDeadlineICS({ ...base, reminderDaysBefore: [] })), []);
+  assert.throws(() => buildDeadlineICS({ ...base, reminderDaysBefore: [7, -1] }), /Invalid reminderDaysBefore/);
+});
+
+test('buildDeadlineICS adds an optional http(s) URL and drops anything else (#262)', () => {
+  const base = { uid: 'kenri-123@local', summary: 'Deadline', description: 'ok', dateISO: '2026-10-31' };
+  assert.match(buildDeadlineICS({ ...base, url: 'https://example.gov/a?b=1,2;c' }), /\r\nURL:https:\/\/example\.gov\/a\?b=1,2;c\r\n/);
+  for (const url of [undefined, null, '', 'javascript:alert(1)', 'not a url']) {
+    assert.ok(!buildDeadlineICS({ ...base, url }).includes('URL:'), `rendered ${url}`);
+  }
+  const injected = buildDeadlineICS({ ...base, url: 'https://example.gov/\r\nATTENDEE:mailto:x@example.com' });
+  assert.ok(!injected.includes('\r\nATTENDEE'), 'a CRLF in the URL added a property');
+});
+
+test('buildPrintablePacketHtml carries a restrictive CSP before any other content (#262)', () => {
+  const html = buildPrintablePacketHtml(packetDecision, packetScheme);
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`;
+  assert.ok(html.includes(csp));
+  assert.ok(html.indexOf(csp) < html.indexOf('<style>'), 'CSP must precede the styles it governs');
+});
+
+test('buildPrintablePacketHtml applies escaped locale labels with English fallback (#262)', () => {
+  const html = buildPrintablePacketHtml(
+    { ...packetDecision, verify: [{ id: 'dni', label: 'Documento <b>DNI</b>' }] },
+    packetScheme,
+    { lang: 'ar', dir: 'rtl', labels: { outcome: 'Resultado', checklist: '<i>Lista</i>', note: '  ' } },
+  );
+  assert.match(html, /<html lang="ar" dir="rtl">/);
+  assert.match(html, /<dt>Resultado<\/dt>/);
+  assert.match(html, /<h2>&lt;i&gt;Lista&lt;\/i&gt;<\/h2>/);
+  assert.match(html, /Documento &lt;b&gt;DNI&lt;\/b&gt;/);
+  assert.match(html, /<dt>As of<\/dt>/);
+  assert.match(html, /contains no personal eligibility answers/);
+  assert.match(buildPrintablePacketHtml(packetDecision, packetScheme), /<html lang="en" dir="ltr">/);
+});

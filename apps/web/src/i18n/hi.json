@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "बल्क CSV / JSON",
   "workspace.builder_tab_url": "URL एक्सट्रैक्टर",
   "workspace.builder_tab_rules": "पात्रता नियम",
-  "workspace.remove_from_comparison_button": "तुलना से हटाएं"
+  "workspace.remove_from_comparison_button": "तुलना से हटाएं",
+  "exports.download_summary": "सारांश डाउनलोड करें (.html)",
+  "exports.add_reminder": "समीक्षा रिमाइंडर जोड़ें (.ics)",
+  "exports.no_review_date": "इस सूची के लिए कोई आगामी समीक्षा तिथि नहीं है, इसलिए कैलेंडर रिमाइंडर उपलब्ध नहीं है।",
+  "exports.reminder_title": "अद्यतन मार्गदर्शन जांचें",
+  "exports.reminder_body": "इस सूची की समीक्षा का समय आ गया है। वर्तमान नियमों के लिए आधिकारिक स्रोत देखें।",
+  "why.heading": "यह परिणाम क्यों?",
+  "why.all_satisfied": "यहां जांची गई हर शर्त पूरी हुई।",
+  "why.require_not_met": "यह आवश्यक शर्त पूरी नहीं हुई: {item}",
+  "why.exclusion_applies": "यह अपवर्जन लागू होता है: {item}",
+  "why.answer_needed": "निर्णय के लिए इस उत्तर की आवश्यकता है: {item}",
+  "why.not_in_force": "कोई शर्त नहीं जांची गई, क्योंकि नियमों का यह संस्करण आज की तिथि को कवर नहीं करता।",
+  "why.read_aloud": "पढ़कर सुनाएं",
+  "why.stop": "पढ़ना रोकें",
+  "why.no_local_voice": "पढ़कर सुनाने के लिए आपके डिवाइस पर इस भाषा की आवाज़ इंस्टॉल होनी चाहिए। आपका परिणाम निजी रखने के लिए ऑनलाइन आवाज़ों का उपयोग नहीं किया जाता।"
 }

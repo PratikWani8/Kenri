@@ -372,5 +372,19 @@
   "workspace.builder_tab_bulk": "دفعة CSV / JSON",
   "workspace.builder_tab_url": "مستخرج URL",
   "workspace.builder_tab_rules": "قواعد الأهلية",
-  "workspace.remove_from_comparison_button": "إزالة من المقارنة"
+  "workspace.remove_from_comparison_button": "إزالة من المقارنة",
+  "exports.download_summary": "تنزيل الملخص (.html)",
+  "exports.add_reminder": "إضافة تذكير بالمراجعة (.ics)",
+  "exports.no_review_date": "لا يوجد تاريخ مراجعة قادم لهذا البرنامج، لذلك لا يتوفر تذكير في التقويم.",
+  "exports.reminder_title": "تحقق من الإرشادات المحدّثة",
+  "exports.reminder_body": "حان موعد مراجعة هذا البرنامج. راجع المصدر الرسمي لمعرفة القواعد الحالية.",
+  "why.heading": "لماذا هذه النتيجة؟",
+  "why.all_satisfied": "تم استيفاء جميع الشروط التي تم التحقق منها هنا.",
+  "why.require_not_met": "لم يتم استيفاء هذا الشرط المطلوب: {item}",
+  "why.exclusion_applies": "ينطبق هذا الاستثناء: {item}",
+  "why.answer_needed": "يلزم تقديم إجابة لاتخاذ القرار: {item}",
+  "why.not_in_force": "لم يتم التحقق من أي شروط لأن هذا الإصدار من القواعد لا يغطي تاريخ اليوم.",
+  "why.read_aloud": "قراءة بصوت عالٍ",
+  "why.stop": "إيقاف القراءة",
+  "why.no_local_voice": "تتطلب القراءة بصوت عالٍ وجود صوت لهذه اللغة مثبّت على جهازك. لا تُستخدم الأصوات عبر الإنترنت حفاظًا على خصوصية نتيجتك."
 }

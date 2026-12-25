@@ -19,7 +19,7 @@ export interface WasmDecision {
   as_of: string;
   outcome: "eligible" | "ineligible" | "needs_info" | "not_in_force";
   missing_inputs: string[];
-  criteria: Array<{ id: string; result: 0 | 1 | 2 }>;
+  criteria: Array<{ id: string; kind?: string; result: 0 | 1 | 2 }>;
   hints?: WasmHint[];
   assurance: string;
   rulepack_digest: string;

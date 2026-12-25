@@ -16,6 +16,8 @@ import {
 import { CategoryIcon, Icon } from "../../ui-icon";
 import { useI18n } from "../../locale-provider";
 import { classifyFreshness, resolveReviewDate } from "../../../lib/freshness";
+import { verificationDocuments } from "../../../lib/program-exports";
+import { ProgramExportButtons, ReminderUnavailableNotice } from "../../program-export-buttons";
 import { EligibilityCheck } from "./eligibility-check";
 
 export default function ProgramDetailPage() {
@@ -105,27 +107,7 @@ export default function ProgramDetailPage() {
   const check = toCheckFromLive(program);
   const freshness = classifyFreshness(resolveReviewDate(program));
 
-  const rawCriteria = (
-    program.rulepack_spec as { criteria?: unknown } | undefined
-  )?.criteria;
-  const verificationDocs: { id: string; label: string }[] = Array.isArray(rawCriteria)
-    ? rawCriteria
-      .filter(
-        (item): item is { id: string; kind?: string; label?: string; description?: string } =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          typeof (item as { id?: unknown }).id === "string" &&
-          (item as { kind?: unknown }).kind === "verify",
-      )
-      .map((item) => ({
-        id: item.id,
-        label:
-          (typeof item.label === "string" && item.label.trim()) ||
-          (typeof item.description === "string" && item.description.trim()) ||
-          (check?.criteria && Object.hasOwn(check.criteria, item.id) ? check.criteria[item.id] : "") ||
-          item.id.replace(/[_-]+/g, " "),
-      }))
-    : [];
+  const verificationDocs = verificationDocuments(program);
 
   return (
     <main id="main" className="shell detail">
@@ -233,15 +215,19 @@ export default function ProgramDetailPage() {
               <span aria-hidden="true">·</span> {program.category}
             </p>
           </div>
-          <button
-            type="button"
-            className="secondary no-print"
-            onClick={() => window.print()}
-            aria-label={`${t("detail.print_checklist")}: ${program.title}`}
-          >
-            {t("detail.print_checklist")}
-          </button>
+          <div className="actions no-print">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => window.print()}
+              aria-label={`${t("detail.print_checklist")}: ${program.title}`}
+            >
+              {t("detail.print_checklist")}
+            </button>
+            <ProgramExportButtons program={program} />
+          </div>
         </div>
+        <ReminderUnavailableNotice program={program} />
 
         <p className="print-privacy-note">
           {t("detail.print_privacy_note")}

@@ -13,6 +13,7 @@ env:
 jobs:
   note:
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
       - env:
           PR: "${{ github.event.pull_request.number }}"

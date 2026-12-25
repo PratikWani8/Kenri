@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - "rulepacks/**"
+      - ".github/workflows/rulepack-diff.yml"
 
 permissions: {}
 
@@ -20,7 +21,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23"
+          go-version-file: .go-version
       - name: Lint and mutation-test changed rulepacks
         run: |
           go run ./tools/rulepack-lint ./rulepacks

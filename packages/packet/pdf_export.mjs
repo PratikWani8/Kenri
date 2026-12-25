@@ -38,6 +38,24 @@ export function safeHttpUrl(value) {
   return url.href;
 }
 
+/** English labels used when the caller does not pass its own. */
+const DEFAULT_LABELS = {
+  documentTitle: 'Kenri Application Packet',
+  scheme: 'Scheme',
+  version: 'Rulepack version',
+  outcome: 'Outcome',
+  asOf: 'As of',
+  digest: 'Decision digest',
+  officialSource: 'Official source',
+  apply: 'Apply',
+  checklist: 'Document checklist',
+  noDocuments: 'No documents to verify for this decision.',
+  source: 'Source',
+  clause: 'Clause',
+  sourceLink: 'official source',
+  note: 'This summary contains no personal eligibility answers. Confirm the details against the official source before applying.',
+};
+
 function text(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
@@ -74,10 +92,10 @@ function linkRow(label, value) {
   return `      <div><dt>${escapeHtml(label)}</dt><dd><a href="${href}" rel="noopener noreferrer">${href}</a></dd></div>\n`;
 }
 
-function checklistHtml(decision) {
+function checklistHtml(decision, labels) {
   const { items } = buildChecklist(decision);
   if (items.length === 0) {
-    return '    <p>No documents to verify for this decision.</p>\n';
+    return `    <p>${escapeHtml(labels.noDocuments)}</p>\n`;
   }
   const verifyById = new Map(
     (Array.isArray(decision.verify) ? decision.verify : []).map((v) => [v?.id, v]),
@@ -85,19 +103,21 @@ function checklistHtml(decision) {
   const rows = items
     .map((item) => {
       const citation = [
-        text(item.sourceId) ? `Source: ${item.sourceId}` : null,
-        text(item.clause) ? `Clause ${item.clause}` : null,
+        text(item.sourceId) ? `${labels.source}: ${item.sourceId}` : null,
+        text(item.clause) ? `${labels.clause} ${item.clause}` : null,
       ]
         .filter(Boolean)
         .join(', ');
-      const sourceUrl = safeHttpUrl(verifyById.get(item.id)?.source_url);
+      const verifyItem = verifyById.get(item.id);
+      const label = text(verifyItem?.label) || checklistLabel(item);
+      const sourceUrl = safeHttpUrl(verifyItem?.source_url);
       const sourceLink = sourceUrl
-        ? ` <a href="${escapeHtml(sourceUrl)}" rel="noopener noreferrer">official source</a>`
+        ? ` <a href="${escapeHtml(sourceUrl)}" rel="noopener noreferrer">${escapeHtml(labels.sourceLink)}</a>`
         : '';
       const citationHtml = citation
         ? ` <span class="citation">(${escapeHtml(citation)})</span>`
         : '';
-      return `      <li><label><input type="checkbox" disabled> ${escapeHtml(checklistLabel(item))}</label>${citationHtml}${sourceLink}</li>`;
+      return `      <li><label><input type="checkbox" disabled> ${escapeHtml(label)}</label>${citationHtml}${sourceLink}</li>`;
     })
     .join('\n');
   return `    <ul class="checklist">\n${rows}\n    </ul>\n`;
@@ -107,26 +127,36 @@ function checklistHtml(decision) {
  * Build a self-contained, escaped, printable HTML summary for a decision.
  *
  * @param {object} decision Decision record (scheme_id, version, outcome,
- *   as_of, decision_digest, verify[]). Answer/profile fields on the record
- *   are ignored and never rendered.
+ *   as_of, decision_digest, verify[]). A verify item may carry a readable
+ *   `label`. Answer/profile fields on the record are ignored and never
+ *   rendered.
  * @param {object} [scheme] Catalog entry (names/title, authority,
  *   benefit_summary/description, official_url, application_url).
+ * @param {object} [options]
+ * @param {string} [options.lang] Document language tag, "en" by default.
+ * @param {string} [options.dir] "ltr" (default) or "rtl".
+ * @param {object} [options.labels] Translated replacements for DEFAULT_LABELS.
  * @returns {string} A complete HTML document with inline print styling and
  *   no external resources.
  */
-export function buildPrintablePacketHtml(decision, scheme = {}) {
+export function buildPrintablePacketHtml(decision, scheme = {}, options = {}) {
   if (!decision || typeof decision !== 'object' || Array.isArray(decision)) {
     throw new TypeError('buildPrintablePacketHtml: decision must be an object');
+  }
+  const labels = { ...DEFAULT_LABELS };
+  for (const key of Object.keys(DEFAULT_LABELS)) {
+    labels[key] = text(options.labels?.[key]) || DEFAULT_LABELS[key];
   }
   const title = schemeTitle(decision, scheme);
   const description = text(scheme?.benefit_summary) || text(scheme?.description);
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${escapeHtml(text(options.lang) || 'en')}" dir="${options.dir === 'rtl' ? 'rtl' : 'ltr'}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kenri Application Packet — ${escapeHtml(title)}</title>
+<title>${escapeHtml(labels.documentTitle)} — ${escapeHtml(title)}</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 2rem; color: #111; line-height: 1.5; }
   h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
@@ -135,7 +165,7 @@ export function buildPrintablePacketHtml(decision, scheme = {}) {
   dl div { display: contents; }
   dt { font-weight: 600; }
   dd { margin: 0; overflow-wrap: anywhere; }
-  .checklist { list-style: none; padding-left: 0; }
+  .checklist { list-style: none; padding-inline-start: 0; }
   .checklist li { margin: 0.4rem 0; }
   .citation { color: #444; }
   .note { color: #444; font-size: 0.9rem; }
@@ -149,9 +179,9 @@ export function buildPrintablePacketHtml(decision, scheme = {}) {
 <body>
   <h1>${escapeHtml(title)}</h1>
 ${text(scheme?.authority) ? `  <p class="authority">${escapeHtml(scheme.authority)}</p>\n` : ''}${description ? `  <p>${escapeHtml(description)}</p>\n` : ''}  <dl>
-${metaRow('Scheme', text(decision.scheme_id))}${metaRow('Rulepack version', text(decision.version))}${metaRow('Outcome', text(decision.outcome))}${metaRow('As of', text(decision.as_of))}${metaRow('Decision digest', text(decision.decision_digest))}${linkRow('Official source', scheme?.official_url)}${linkRow('Apply', scheme?.application_url)}  </dl>
-  <h2>Document checklist</h2>
-${checklistHtml(decision)}  <p class="note">This summary contains no personal eligibility answers. Confirm the details against the official source before applying.</p>
+${metaRow(labels.scheme, text(decision.scheme_id))}${metaRow(labels.version, text(decision.version))}${metaRow(labels.outcome, text(decision.outcome))}${metaRow(labels.asOf, text(decision.as_of))}${metaRow(labels.digest, text(decision.decision_digest))}${linkRow(labels.officialSource, scheme?.official_url)}${linkRow(labels.apply, scheme?.application_url)}  </dl>
+  <h2>${escapeHtml(labels.checklist)}</h2>
+${checklistHtml(decision, labels)}  <p class="note">${escapeHtml(labels.note)}</p>
 </body>
 </html>
 `;

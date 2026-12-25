@@ -7,12 +7,13 @@ on:
     branches: [main]
     paths: ["supabase/**", ".github/workflows/workspace-db.yml"]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   database-policy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       GIT_DEFAULT_HASH: sha256
       PGHOST: 127.0.0.1

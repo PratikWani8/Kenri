@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - "apps/api/**"
+      - "scripts/oasdiff.sh"
+      - ".github/workflows/openapi-lint.yml"
 
 permissions: {}
 
@@ -23,5 +25,12 @@ jobs:
           node-version: "24"
       - name: Validate apps/api/openapi.yaml
         run: npx --yes @redocly/cli@1.25.0 lint apps/api/openapi.yaml --skip-rule no-server-example.com --skip-rule operation-4xx-response --skip-rule info-license
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: .go-version
       - name: Check breaking OpenAPI changes
-        run: bash scripts/oasdiff.sh
+        env:
+          OPENAPI_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          go install github.com/oasdiff/oasdiff@v1.46.0
+          bash scripts/oasdiff.sh

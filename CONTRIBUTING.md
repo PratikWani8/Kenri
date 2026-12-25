@@ -25,7 +25,7 @@ git fetch upstream
 git switch -c fix/describe-the-change upstream/main
 ```
 
-Go 1.23 or later is enough for engine and rulepack work. Web changes also need Node.js 24 and pnpm 11.10.0. Install the web dependencies once per checkout.
+Go 1.23 or later is enough for engine and rulepack work. CI and releases build with the patched version in [.go-version](.go-version); update that file when `govulncheck` reports a standard library fix. Web changes also need Node.js 24 and pnpm 11.10.0. Install the web dependencies once per checkout.
 
 ```sh
 npm install --global pnpm@11.10.0
