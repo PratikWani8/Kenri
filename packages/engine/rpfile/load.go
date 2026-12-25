@@ -274,7 +274,13 @@ func Load(path string) (*Document, error) {
 						}
 						cur.ExpectCriteria[k] = unquote(v)
 					} else {
-						cur.Given[k] = parseScalar(v)
+						if v == "" {
+							val, nextIdx := parseYAMLBlock(lines, idx+1, indent+1)
+							cur.Given[k] = val
+							idx = nextIdx
+						} else {
+							cur.Given[k] = parseScalar(v)
+						}
 					}
 				} else {
 					testSub = k
@@ -382,12 +388,12 @@ func Lint(doc *Document) []string {
 		}
 	}
 	for _, d := range rp.Derived {
-		declared[d.ID] = true
 		for _, id := range extractIdentifiers(d.Expr) {
 			if !declared[id] {
 				errs = append(errs, fmt.Sprintf("derived %q references unknown identifier %q", d.ID, id))
 			}
 		}
+		declared[d.ID] = true
 	}
 	seenCrit := map[string]bool{}
 	for _, c := range rp.Criteria {
@@ -395,6 +401,11 @@ func Lint(doc *Document) []string {
 			errs = append(errs, fmt.Sprintf("duplicate criterion id %q", c.ID))
 		}
 		seenCrit[c.ID] = true
+		switch c.Kind {
+		case "require", "exclude", "verify":
+		default:
+			errs = append(errs, fmt.Sprintf("criterion %q has invalid kind %q (must be require, exclude, or verify)", c.ID, c.Kind))
+		}
 		if nonDraft && (c.Source == "" || c.Clause == "") {
 			errs = append(errs, fmt.Sprintf("non-draft criterion %q missing source/clause", c.ID))
 		}
@@ -565,7 +576,7 @@ func extractIdentifiers(expr string) []string {
 		}
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' {
 			start := i
-			for i < len(expr) && ((expr[i] >= 'a' && expr[i] <= 'z') || (expr[i] >= 'A' && expr[i] <= 'Z') || (expr[i] >= '0' && expr[i] <= '9') || expr[i] == '_') {
+			for i < len(expr) && ((expr[i] >= 'a' && expr[i] <= 'z') || (expr[i] >= 'A' && expr[i] <= 'Z') || (expr[i] >= '0' && expr[i] <= '9') || expr[i] == '_' || expr[i] == '.') {
 				i++
 			}
 			out = append(out, expr[start:i])
@@ -633,6 +644,125 @@ func parseInlineList(s string) []string {
 		out = append(out, unquote(p))
 	}
 	return out
+}
+
+func parseYAMLBlock(lines []string, startIdx int, minIndent int) (any, int) {
+	first := nextContentLine(lines, startIdx, minIndent)
+	if first < 0 {
+		return nil, startIdx - 1
+	}
+	baseIndent := countIndent(stripComment(lines[first]))
+	trimmed := strings.TrimSpace(stripComment(lines[first]))
+	if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+		return parseYAMLList(lines, first, baseIndent)
+	}
+	return parseYAMLMap(lines, first, baseIndent)
+}
+
+func nextContentLine(lines []string, startIdx int, minIndent int) int {
+	for i := startIdx; i < len(lines); i++ {
+		line := stripComment(lines[i])
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if countIndent(line) < minIndent {
+			return -1
+		}
+		return i
+	}
+	return -1
+}
+
+func parseYAMLMap(lines []string, startIdx int, baseIndent int) (map[string]any, int) {
+	out := map[string]any{}
+	idx := startIdx
+	lastIdx := startIdx - 1
+	for idx < len(lines) {
+		line := stripComment(lines[idx])
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			idx++
+			continue
+		}
+		indent := countIndent(line)
+		if indent < baseIndent {
+			break
+		}
+		k, v := splitKV(trimmed)
+		if v == "" {
+			val, nextLast := parseYAMLBlock(lines, idx+1, indent+1)
+			out[k] = val
+			lastIdx = nextLast
+			idx = nextLast + 1
+			if lastIdx < idx-1 {
+				lastIdx = idx - 1
+			}
+		} else {
+			out[k] = parseScalar(v)
+			lastIdx = idx
+			idx++
+		}
+	}
+	return out, lastIdx
+}
+
+func parseYAMLList(lines []string, startIdx int, baseIndent int) ([]any, int) {
+	var out []any
+	idx := startIdx
+	lastIdx := startIdx - 1
+	for idx < len(lines) {
+		line := stripComment(lines[idx])
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			idx++
+			continue
+		}
+		indent := countIndent(line)
+		if indent < baseIndent {
+			break
+		}
+		if !strings.HasPrefix(trimmed, "- ") && trimmed != "-" {
+			break
+		}
+		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
+		if item == "" {
+			val, nextLast := parseYAMLBlock(lines, idx+1, indent+1)
+			out = append(out, val)
+			lastIdx = nextLast
+			idx = nextLast + 1
+			continue
+		}
+		if strings.Contains(item, ":") {
+			k, v := splitKV(item)
+			m := map[string]any{}
+			lastIdx = idx
+			nextIdx := idx + 1
+			if v == "" {
+				val, nextLast := parseYAMLBlock(lines, nextIdx, indent+2)
+				m[k] = val
+				lastIdx = nextLast
+				nextIdx = nextLast + 1
+			} else {
+				m[k] = parseScalar(v)
+			}
+			// Read sibling keys of this list-item map.
+			if more := nextContentLine(lines, nextIdx, indent+1); more >= 0 {
+				rest, nextLast := parseYAMLMap(lines, more, countIndent(stripComment(lines[more])))
+				for rk, rv := range rest {
+					m[rk] = rv
+				}
+				lastIdx = nextLast
+				nextIdx = nextLast + 1
+			}
+			out = append(out, m)
+			idx = nextIdx
+			continue
+		}
+		out = append(out, parseScalar(item))
+		lastIdx = idx
+		idx++
+	}
+	return out, lastIdx
 }
 
 func parseScalar(v string) any {
