@@ -10,6 +10,28 @@ export interface WasmHint {
 
 export interface WasmEvalOptions {
   include_hints?: boolean;
+  provenances?: Record<string, string>;
+}
+
+export interface WasmSimulation {
+  from: string;
+  to: string;
+  step: string;
+  points: Array<{ as_of: string; outcome: WasmDecision["outcome"] }>;
+  transitions: Array<{
+    date: string;
+    from_outcome: WasmDecision["outcome"];
+    to_outcome: WasmDecision["outcome"];
+  }>;
+  cliffs: Array<{
+    date: string;
+    timing: "retroactive" | "upcoming";
+    kind: "loss" | "gain";
+    from_outcome: WasmDecision["outcome"];
+    to_outcome: WasmDecision["outcome"];
+  }>;
+  retroactive_cliff_dates: string[];
+  upcoming_cliff_dates: string[];
 }
 
 export interface WasmDecision {
@@ -41,6 +63,13 @@ declare global {
       inputsJson: string,
       asOf: string,
       optionsJson?: string,
+    ) => string;
+    kenriSimulate?: (
+      rulepackJson: string,
+      inputsJson: string,
+      from: string,
+      to: string,
+      step?: string,
     ) => string;
   }
 }
@@ -266,6 +295,38 @@ export function screenWithWasm(
       return null;
     }
     return parsed as WasmDecision[];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Simulates a rulepack over [from, to] via window.kenriSimulate without network I/O.
+ * Returns null if the WASM engine is unavailable or returns an error/invalid payload.
+ */
+export function simulateWithWasm(
+  rulepack: unknown,
+  answers: Record<string, unknown>,
+  from: string,
+  to: string,
+  step = "1d",
+): WasmSimulation | null {
+  if (typeof window === "undefined" || typeof window.kenriSimulate !== "function") {
+    return null;
+  }
+  try {
+    const raw = window.kenriSimulate(
+      JSON.stringify(rulepack),
+      JSON.stringify(answers),
+      from,
+      to,
+      step,
+    );
+    const parsed = JSON.parse(raw) as WasmSimulation & { error?: string };
+    if (!parsed || typeof parsed !== "object" || typeof parsed.error === "string" || !Array.isArray(parsed.points)) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

@@ -57,6 +57,59 @@ test("the exported Go WASM evaluates benefit-specific rules", async (t) => {
   assert.equal(byScheme["uk.hmrc.help-to-save"].outcome, "needs_info");
   assert.ok(byScheme["uk.hmrc.help-to-save"].missing_inputs.includes("universal_credit"));
   assert.equal(byScheme["ca.federal.dental-care"].outcome, "needs_info");
+  const verifiedDecision = JSON.parse(
+    globalThis.kenriEvaluate(
+      JSON.stringify(checks["tv-licence"].rulepack),
+      JSON.stringify({ age: 75, receives_pension_credit: true }),
+      checks["tv-licence"].rulepack.effective.from,
+      JSON.stringify({ provenances: { age: "verified", receives_pension_credit: "verified" } }),
+    ),
+  );
+  assert.equal(verifiedDecision.assurance, "verified");
+
+  const simRulepack = {
+    schema_version: 1,
+    id: "test.wasm.simulate",
+    version: "1.0.0",
+    status: "draft",
+    jurisdiction: "us",
+    authority: "Test Authority",
+    effective: { from: "2025-01-01", to: "2027-12-31" },
+    inputs: [{ id: "income", type: "int" }],
+    parameters: [
+      {
+        id: "cap",
+        type: "int",
+        source: "s1",
+        clause: "c1",
+        values: [{ from: "2025-01-01", to: "2026-06-30", value: 1000 }],
+      },
+    ],
+    criteria: [{ id: "below_cap", kind: "require", source: "s1", clause: "c1", when: "income <= cap" }],
+  };
+  const sim = JSON.parse(
+    globalThis.kenriSimulate(
+      JSON.stringify(simRulepack),
+      JSON.stringify({ income: 500 }),
+      "2026-06-29",
+      "2026-07-02",
+      "1d",
+    ),
+  );
+  assert.equal(sim.points[0].outcome, "eligible");
+  assert.deepEqual(sim.upcoming_cliff_dates, ["2026-07-01"]);
+
+  const simErr = JSON.parse(
+    globalThis.kenriSimulate(
+      JSON.stringify(simRulepack),
+      JSON.stringify({ income: 500 }),
+      "2026-07-02",
+      "2026-06-01",
+      "1d",
+    ),
+  );
+  assert.match(simErr.error, /from must be on or before to/);
+
   await t.test("shared JSON decision conformance", async (t) => {
     const conformanceDir = new URL("../../../spec/conformance/", import.meta.url);
     const fixtureNames = readdirSync(conformanceDir).filter((name) => name.endsWith(".json")).sort();
