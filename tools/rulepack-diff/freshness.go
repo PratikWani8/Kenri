@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,29 @@ import (
 	"github.com/SynthReaper/Kenri/apps/monitor"
 	"github.com/SynthReaper/Kenri/packages/engine/rpfile"
 )
+
+type freshnessOptions struct {
+	jsonOut      bool
+	failOnAlerts bool
+}
+
+type freshnessReport struct {
+	Rulepacks    int                `json:"rulepacks"`
+	ReviewAlerts int                `json:"review_alerts"`
+	SourceAlerts int                `json:"source_alerts"`
+	Errors       int                `json:"errors"`
+	Findings     []freshnessFinding `json:"findings"`
+}
+
+type freshnessFinding struct {
+	Rulepack     string                `json:"rulepack"`
+	Path         string                `json:"path"`
+	LoadError    string                `json:"load_error,omitempty"`
+	ReviewAlert  *monitor.ReviewAlert  `json:"review_alert,omitempty"`
+	ReviewError  string                `json:"review_error,omitempty"`
+	SourceAlerts []monitor.SourceAlert `json:"source_alerts"`
+	SourceErrors []string              `json:"source_errors"`
+}
 
 func runFreshness(
 	args []string,
@@ -37,6 +61,18 @@ func runFreshness(
 		"allowed-hosts",
 		"",
 		"Comma-separated trusted source hosts",
+	)
+
+	jsonOut := fs.Bool(
+		"json",
+		false,
+		"Emit JSON report instead of text",
+	)
+
+	failOnAlerts := fs.Bool(
+		"fail-on-alerts",
+		false,
+		"Exit non-zero when review or source alerts are detected",
 	)
 
 	if err := fs.Parse(args); err != nil {
@@ -79,11 +115,15 @@ func runFreshness(
 		fetcher = monitor.NewFetcher(hosts)
 	}
 
-	return checkFreshness(
+	return checkFreshnessWithOptions(
 		context.Background(),
 		fs.Arg(0),
 		now,
 		fetcher,
+		freshnessOptions{
+			jsonOut:      *jsonOut,
+			failOnAlerts: *failOnAlerts,
+		},
 		stdout,
 		stderr,
 	)
@@ -97,9 +137,27 @@ func checkFreshness(
 	stdout io.Writer,
 	stderr io.Writer,
 ) int {
+	return checkFreshnessWithOptions(
+		ctx,
+		root,
+		now,
+		fetcher,
+		freshnessOptions{},
+		stdout,
+		stderr,
+	)
+}
 
+func checkFreshnessWithOptions(
+	ctx context.Context,
+	root string,
+	now time.Time,
+	fetcher monitor.DigestFetcher,
+	opts freshnessOptions,
+	stdout io.Writer,
+	stderr io.Writer,
+) int {
 	files, err := rpfile.FindRulepacks(root)
-
 	if err != nil {
 		fmt.Fprintf(stderr, "find rulepacks: %v\n", err)
 		return 1
@@ -112,16 +170,22 @@ func checkFreshness(
 
 	sort.Strings(files)
 
-	reviewAlerts := 0
-	sourceAlerts := 0
-	failures := 0
+	report := freshnessReport{
+		Rulepacks: len(files),
+		Findings:  make([]freshnessFinding, 0, len(files)),
+	}
 
 	for _, path := range files {
 		doc, err := rpfile.Load(path)
-
 		if err != nil {
 			fmt.Fprintf(stderr, "load %s: %v\n", path, err)
-			failures++
+			report.Findings = append(report.Findings, freshnessFinding{
+				Path:         path,
+				LoadError:    err.Error(),
+				SourceAlerts: []monitor.SourceAlert{},
+				SourceErrors: []string{},
+			})
+			report.Errors++
 			continue
 		}
 
@@ -131,15 +195,26 @@ func checkFreshness(
 			doc.Rulepack.Version,
 		)
 
-		deadline := doc.ReviewDeadline()
+		finding := freshnessFinding{
+			Rulepack:     label,
+			Path:         path,
+			SourceAlerts: []monitor.SourceAlert{},
+			SourceErrors: []string{},
+		}
 
+		deadline := doc.ReviewDeadline()
 		if deadline == "" {
-			fmt.Fprintf(
-				stdout,
-				"REVIEW [%s]: missing deadline\n",
-				label,
-			)
-			reviewAlerts++
+			if !opts.jsonOut {
+				fmt.Fprintf(
+					stdout,
+					"REVIEW [%s]: missing deadline\n",
+					label,
+				)
+			}
+			finding.ReviewAlert = &monitor.ReviewAlert{
+				Status: "missing_deadline",
+			}
+			report.ReviewAlerts++
 		} else {
 			alert, err := monitor.CheckReviewDeadline(
 				deadline,
@@ -150,71 +225,89 @@ func checkFreshness(
 				fmt.Fprintf(stderr,
 					"REVIEW ERROR [%s]: %v\n",
 					label, err)
-				failures++
+				finding.ReviewError = err.Error()
+				report.Errors++
 			} else if alert.NeedsReview() {
-				fmt.Fprintf(
-					stdout,
-					"REVIEW [%s]: %s review_by=%s days_remaining=%d\n",
-					label,
-					alert.Status,
-					alert.ReviewBy,
-					alert.DaysRemaining,
-				)
-				reviewAlerts++
+				if !opts.jsonOut {
+					fmt.Fprintf(
+						stdout,
+						"REVIEW [%s]: %s review_by=%s days_remaining=%d\n",
+						label,
+						alert.Status,
+						alert.ReviewBy,
+						alert.DaysRemaining,
+					)
+				}
+				alertCopy := alert
+				finding.ReviewAlert = &alertCopy
+				report.ReviewAlerts++
 			}
 		}
 
 		// Offline checks never make HTTP requests.
-		if fetcher == nil {
-			continue
+		if fetcher != nil {
+			for _, source := range doc.Sources {
+				alert, err := monitor.CheckSourceDiff(
+					ctx,
+					fetcher,
+					source.URL,
+					source.SnapshotSHA256,
+				)
+
+				if err != nil {
+					fmt.Fprintf(
+						stderr,
+						"SOURCE ERROR [%s/%s]: %v\n",
+						label,
+						source.ID,
+						err,
+					)
+					finding.SourceErrors = append(finding.SourceErrors, fmt.Sprintf("%s (%s): %v", source.ID, source.URL, err))
+					report.Errors++
+					continue
+				}
+
+				if alert.NeedsReview() {
+					if !opts.jsonOut {
+						fmt.Fprintf(
+							stdout,
+							"SOURCE [%s/%s]: %s url=%s previous=%s current=%s\n",
+							label,
+							source.ID,
+							alert.Status,
+							alert.URL,
+							alert.PreviousDigest,
+							alert.CurrentDigest,
+						)
+					}
+					finding.SourceAlerts = append(finding.SourceAlerts, alert)
+					report.SourceAlerts++
+				}
+			}
 		}
 
-		for _, source := range doc.Sources {
-			alert, err := monitor.CheckSourceDiff(
-				ctx,
-				fetcher,
-				source.URL,
-				source.SnapshotSHA256,
-			)
-
-			if err != nil {
-				fmt.Fprintf(
-					stderr,
-					"SOURCE ERROR [%s/%s]: %v\n",
-					label,
-					source.ID,
-					err,
-				)
-				failures++
-				continue
-			}
-
-			if alert.NeedsReview() {
-				fmt.Fprintf(
-					stdout,
-					"SOURCE [%s/%s]: %s url=%s previous=%s current=%s\n",
-					label,
-					source.ID,
-					alert.Status,
-					alert.URL,
-					alert.PreviousDigest,
-					alert.CurrentDigest,
-				)
-				sourceAlerts++
-			}
-		}
+		report.Findings = append(report.Findings, finding)
 	}
 
-	fmt.Fprintf(
-		stdout,
-		"freshness summary: rulepacks=%d review_alerts=%d source_alerts=%d errors=%d\n",
-		len(files),
-		reviewAlerts,
-		sourceAlerts,
-		failures,
-	)
+	if opts.jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "encode report: %v\n", err)
+			return 1
+		}
+	} else {
+		fmt.Fprintf(
+			stdout,
+			"freshness summary: rulepacks=%d review_alerts=%d source_alerts=%d errors=%d\n",
+			report.Rulepacks,
+			report.ReviewAlerts,
+			report.SourceAlerts,
+			report.Errors,
+		)
+	}
 
-	if failures > 0 {
+	if report.Errors > 0 || (opts.failOnAlerts && (report.ReviewAlerts > 0 || report.SourceAlerts > 0)) {
 		return 1
 	}
 

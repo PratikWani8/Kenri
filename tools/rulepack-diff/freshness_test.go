@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -304,4 +305,102 @@ func TestFreshnessInvalidArguments(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFreshnessFailOnAlerts(t *testing.T) {
+	dir := writeFreshnessFixture(t)
+
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{
+			name: "alerts_without_flag_exits_0",
+			args: []string{"--as-of", "2026-12-08", dir},
+			want: 0,
+		},
+		{
+			name: "alerts_with_flag_exits_1",
+			args: []string{"--as-of", "2026-12-08", "--fail-on-alerts", dir},
+			want: 1,
+		},
+		{
+			name: "no_alerts_with_flag_exits_0",
+			args: []string{"--as-of", "2026-01-01", "--fail-on-alerts", dir},
+			want: 0,
+		},
+		{
+			name: "alerts_with_json_and_fail_on_alerts_exits_1",
+			args: []string{"--as-of", "2026-12-08", "--json", "--fail-on-alerts", dir},
+			want: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			got := runFreshness(tt.args, &stdout, &stderr)
+			if got != tt.want {
+				t.Fatalf("exit code = %d, want %d (stdout=%q, stderr=%q)", got, tt.want, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestFreshnessJSONOutput(t *testing.T) {
+	dir := writeFreshnessFixture(t)
+
+	t.Run("offline_with_review_alert", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runFreshness([]string{"--as-of", "2026-12-08", "--json", dir}, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stderr=%s)", code, stderr.String())
+		}
+		var report freshnessReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("invalid JSON on stdout: %v\noutput:\n%s", err, stdout.String())
+		}
+		if report.Rulepacks != 1 || report.ReviewAlerts != 1 || report.SourceAlerts != 0 || report.Errors != 0 {
+			t.Fatalf("unexpected report counts: %+v", report)
+		}
+		if len(report.Findings) != 1 || report.Findings[0].ReviewAlert == nil {
+			t.Fatalf("expected 1 finding with review_alert, got: %+v", report.Findings)
+		}
+		if report.Findings[0].SourceAlerts == nil || report.Findings[0].SourceErrors == nil {
+			t.Fatalf("expected non-nil empty slices in JSON report: %+v", report.Findings[0])
+		}
+	})
+
+	t.Run("source_changed_with_fail_on_alerts", func(t *testing.T) {
+		fetcher := testDigestFetcher{
+			digests: map[string]string{
+				"https://example.gov.in/scheme": monitor.NormalizeAndHash("Income cap: 900000"),
+			},
+		}
+		now := time.Date(2026, time.December, 8, 0, 0, 0, 0, time.UTC)
+		var stdout, stderr bytes.Buffer
+		code := checkFreshnessWithOptions(
+			context.Background(),
+			dir,
+			now,
+			fetcher,
+			freshnessOptions{jsonOut: true, failOnAlerts: true},
+			&stdout,
+			&stderr,
+		)
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (stderr=%s)", code, stderr.String())
+		}
+		var report freshnessReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("invalid JSON on stdout: %v\noutput:\n%s", err, stdout.String())
+		}
+		if report.SourceAlerts != 1 || report.ReviewAlerts != 1 || report.Errors != 0 {
+			t.Fatalf("unexpected report counts: %+v", report)
+		}
+		if len(report.Findings) != 1 || len(report.Findings[0].SourceAlerts) != 1 {
+			t.Fatalf("expected 1 source alert, got: %+v", report.Findings)
+		}
+	})
 }
