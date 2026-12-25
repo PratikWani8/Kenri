@@ -324,8 +324,8 @@ func DivDecimal(a, b Decimal) (Decimal, error) {
 	return decimalFromBig(q, target)
 }
 
-// decimalArith applies + - * / to two expression values. Whole-number
-// results come back as int64 so existing integer expressions keep their type.
+// decimalArith applies + - * / to two expression values, returning a Decimal
+// so whole-number intermediates preserve decimal arithmetic semantics.
 func decimalArith(op string, lv, rv any) (any, error) {
 	a, aok := toDecimal(lv)
 	b, bok := toDecimal(rv)
@@ -350,9 +350,6 @@ func decimalArith(op string, lv, rv any) (any, error) {
 	}
 	if err != nil {
 		return nil, err
-	}
-	if res.Scale == 0 {
-		return res.Scaled, nil
 	}
 	return res, nil
 }
