@@ -23,6 +23,7 @@ func TestToDecimalInputConversion(t *testing.T) {
 		{"json_number_min_int64", json.Number("-9223372036854775808"), "-9223372036854775808", true},
 		{"json_number_below_min_int64", json.Number("-9223372036854775809"), "", false},
 		{"json_number_exponent", json.Number("2.5E-1"), "0.25", true},
+		{"json_number_huge_exponent", json.Number("1e100000000"), "", false},
 		{"json_number_trailing_zeros", json.Number("1.0000000000"), "1", true},
 		{"neg_float64", float64(-3.5), "-3.5", true},
 		{"neg_json_number", json.Number("-3.5"), "-3.5", true},
