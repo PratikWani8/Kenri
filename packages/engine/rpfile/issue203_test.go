@@ -168,6 +168,76 @@ func TestIssue203ExtractIdentifiersDotted(t *testing.T) {
 	}
 }
 
+func TestIssue203YAMLEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "edges.yaml")
+	data := `
+schema_version: 1
+id: test.edges
+version: 0.1.0
+status: draft
+effective:
+  from: 2026-01-01
+inputs:
+  - id: ok
+    type: bool
+criteria:
+  - id: c1
+    kind: require
+    when: ok == true
+tests:
+  - name: edge_cases
+    as_of: 2026-06-01
+    given:
+      ok: true
+      same_indent_members:
+      - income: 10
+      - income: 20
+      links:
+        - "https://example.org"
+        - https://example.com
+      empty_first:
+        - nickname:
+          age: 30
+      matrix:
+        - - 1
+          - 2
+        - - 3
+          - 4
+    expect: eligible
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	g := doc.Tests[0].Given
+
+	sameIndent, ok := g["same_indent_members"].([]any)
+	if !ok || len(sameIndent) != 2 {
+		t.Fatalf("same_indent_members = %#v, want 2-element list", g["same_indent_members"])
+	}
+	links, ok := g["links"].([]any)
+	if !ok || len(links) != 2 || links[0] != "https://example.org" || links[1] != "https://example.com" {
+		t.Fatalf("links = %#v, want 2 URL strings", g["links"])
+	}
+	emptyFirst, ok := g["empty_first"].([]any)
+	if !ok || len(emptyFirst) != 1 {
+		t.Fatalf("empty_first = %#v, want 1-element list", g["empty_first"])
+	}
+	item, ok := emptyFirst[0].(map[string]any)
+	if !ok || item["nickname"] != nil || item["age"] != int64(30) {
+		t.Fatalf("empty_first[0] = %#v, want {nickname: nil, age: 30}", emptyFirst[0])
+	}
+	matrix, ok := g["matrix"].([]any)
+	wantMatrix := []any{[]any{int64(1), int64(2)}, []any{int64(3), int64(4)}}
+	if !ok || !reflect.DeepEqual(matrix, wantMatrix) {
+		t.Fatalf("matrix = %#v, want %#v", g["matrix"], wantMatrix)
+	}
+}
+
 func containsError(errs []string, substr string) bool {
 	for _, e := range errs {
 		if strings.Contains(e, substr) {
