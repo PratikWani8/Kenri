@@ -30,6 +30,7 @@ type freshnessReport struct {
 type freshnessFinding struct {
 	Rulepack     string                `json:"rulepack"`
 	Path         string                `json:"path"`
+	LoadError    string                `json:"load_error,omitempty"`
 	ReviewAlert  *monitor.ReviewAlert  `json:"review_alert,omitempty"`
 	ReviewError  string                `json:"review_error,omitempty"`
 	SourceAlerts []monitor.SourceAlert `json:"source_alerts"`
@@ -178,6 +179,12 @@ func checkFreshnessWithOptions(
 		doc, err := rpfile.Load(path)
 		if err != nil {
 			fmt.Fprintf(stderr, "load %s: %v\n", path, err)
+			report.Findings = append(report.Findings, freshnessFinding{
+				Path:         path,
+				LoadError:    err.Error(),
+				SourceAlerts: []monitor.SourceAlert{},
+				SourceErrors: []string{},
+			})
 			report.Errors++
 			continue
 		}
@@ -255,7 +262,7 @@ func checkFreshnessWithOptions(
 						source.ID,
 						err,
 					)
-					finding.SourceErrors = append(finding.SourceErrors, err.Error())
+					finding.SourceErrors = append(finding.SourceErrors, fmt.Sprintf("%s (%s): %v", source.ID, source.URL, err))
 					report.Errors++
 					continue
 				}
