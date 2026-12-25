@@ -209,6 +209,9 @@ func parseSignedDecimal(s string) (Decimal, error) {
 	}
 	scale := len(fracPart) - exp
 	if scale < 0 {
+		if len(digits)-scale > 19 {
+			return Decimal{}, fmt.Errorf("decimal result out of range")
+		}
 		scaled.Mul(scaled, pow10(-scale))
 		scale = 0
 	}
