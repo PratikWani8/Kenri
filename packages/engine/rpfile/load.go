@@ -275,7 +275,7 @@ func Load(path string) (*Document, error) {
 						cur.ExpectCriteria[k] = unquote(v)
 					} else {
 						if v == "" {
-							val, nextIdx := parseYAMLBlock(lines, idx+1, indent+1)
+							val, nextIdx := parseYAMLValue(lines, idx+1, indent)
 							cur.Given[k] = val
 							idx = nextIdx
 						} else {
@@ -646,6 +646,44 @@ func parseInlineList(s string) []string {
 	return out
 }
 
+func parseYAMLValue(lines []string, startIdx int, parentIndent int) (any, int) {
+	first := nextContentLine(lines, startIdx, parentIndent)
+	if first < 0 {
+		return nil, startIdx - 1
+	}
+	line := stripComment(lines[first])
+	indent := countIndent(line)
+	trimmed := strings.TrimSpace(line)
+	if indent == parentIndent {
+		if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+			return parseYAMLList(lines, first, indent)
+		}
+		return nil, startIdx - 1
+	}
+	return parseYAMLBlock(lines, first, indent)
+}
+
+func hasMappingColon(s string) bool {
+	inQuote := byte(0)
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			continue
+		}
+		if ch == ':' && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t') {
+			return true
+		}
+	}
+	return false
+}
+
 func parseYAMLBlock(lines []string, startIdx int, minIndent int) (any, int) {
 	first := nextContentLine(lines, startIdx, minIndent)
 	if first < 0 {
@@ -690,7 +728,7 @@ func parseYAMLMap(lines []string, startIdx int, baseIndent int) (map[string]any,
 		}
 		k, v := splitKV(trimmed)
 		if v == "" {
-			val, nextLast := parseYAMLBlock(lines, idx+1, indent+1)
+			val, nextLast := parseYAMLValue(lines, idx+1, indent)
 			out[k] = val
 			lastIdx = nextLast
 			idx = nextLast + 1
@@ -732,13 +770,33 @@ func parseYAMLList(lines []string, startIdx int, baseIndent int) ([]any, int) {
 			idx = nextLast + 1
 			continue
 		}
-		if strings.Contains(item, ":") {
+		if strings.HasPrefix(item, "- ") || item == "-" {
+			innerItem := strings.TrimSpace(strings.TrimPrefix(item, "-"))
+			innerList := []any{parseScalar(innerItem)}
+			lastIdx = idx
+			nextIdx := idx + 1
+			if more := nextContentLine(lines, nextIdx, indent+1); more >= 0 {
+				moreLine := stripComment(lines[more])
+				moreTrimmed := strings.TrimSpace(moreLine)
+				if strings.HasPrefix(moreTrimmed, "- ") || moreTrimmed == "-" {
+					rest, nextLast := parseYAMLList(lines, more, countIndent(moreLine))
+					innerList = append(innerList, rest...)
+					lastIdx = nextLast
+					nextIdx = nextLast + 1
+				}
+			}
+			out = append(out, innerList)
+			idx = nextIdx
+			continue
+		}
+		if hasMappingColon(item) {
 			k, v := splitKV(item)
 			m := map[string]any{}
 			lastIdx = idx
 			nextIdx := idx + 1
+			keyIndent := indent + (len(trimmed) - len(strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))))
 			if v == "" {
-				val, nextLast := parseYAMLBlock(lines, nextIdx, indent+2)
+				val, nextLast := parseYAMLValue(lines, nextIdx, keyIndent)
 				m[k] = val
 				lastIdx = nextLast
 				nextIdx = nextLast + 1
