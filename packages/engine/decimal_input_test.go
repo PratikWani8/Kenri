@@ -208,4 +208,22 @@ func TestDecimalInputEvaluation(t *testing.T) {
 			t.Fatalf("Outcome = %s, want %s", res.Outcome, OutcomeEligible)
 		}
 	})
+
+	t.Run("preserves_decimal_across_whole_number_intermediate", func(t *testing.T) {
+		rp := &Rulepack{
+			ID:        "test-decimal-intermediate",
+			Version:   "1.0.0",
+			Status:    "active",
+			Effective: EffectiveInterval{From: "2020-01-01"},
+			Inputs:    []InputSpec{{ID: "x", Type: "decimal"}},
+			Criteria:  []Criterion{{ID: "add_zero_div", Kind: "require", When: "x / 2 == (x + 0) / 2"}},
+		}
+		res, err := Evaluate(rp, Inputs{"x": float64(5)}, "2026-01-01", Options{})
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if res.Outcome != OutcomeEligible {
+			t.Fatalf("Outcome = %s, want %s", res.Outcome, OutcomeEligible)
+		}
+	})
 }
