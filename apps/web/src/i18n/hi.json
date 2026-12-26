@@ -386,5 +386,18 @@
   "why.not_in_force": "कोई शर्त नहीं जांची गई, क्योंकि नियमों का यह संस्करण आज की तिथि को कवर नहीं करता।",
   "why.read_aloud": "पढ़कर सुनाएं",
   "why.stop": "पढ़ना रोकें",
-  "why.no_local_voice": "पढ़कर सुनाने के लिए आपके डिवाइस पर इस भाषा की आवाज़ इंस्टॉल होनी चाहिए। आपका परिणाम निजी रखने के लिए ऑनलाइन आवाज़ों का उपयोग नहीं किया जाता।"
+  "why.no_local_voice": "पढ़कर सुनाने के लिए आपके डिवाइस पर इस भाषा की आवाज़ इंस्टॉल होनी चाहिए। आपका परिणाम निजी रखने के लिए ऑनलाइन आवाज़ों का उपयोग नहीं किया जाता।",
+  "receipt.copy_fragment": "Copy #receipt link",
+  "receipt.fragment_copied": "Compact #receipt= link copied (stays in URL fragment, never sent to servers).",
+  "receipt.fragment_loaded": "Receipt loaded from #receipt= URL fragment and checked locally.",
+  "receipt.qr_heading": "Local offline QR code (#receipt= handoff):",
+  "receipt.qr_alt": "Answer-free eligibility receipt QR code",
+  "receipt.scan_image": "Scan QR image",
+  "receipt.scan_camera": "Scan with camera",
+  "receipt.stop_camera": "Stop camera",
+  "receipt.qr_decoded_ok": "QR receipt decoded locally.",
+  "receipt.qr_not_found": "No QR code found in the selected image. Paste the receipt JSON below instead.",
+  "receipt.qr_scan_unsupported": "Local QR scanning (BarcodeDetector) is not supported in this browser. Paste the receipt JSON below instead.",
+  "receipt.qr_scan_failed": "Could not scan QR receipt. Paste the receipt JSON below instead.",
+  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead."
 }

@@ -65,10 +65,13 @@ test('eligibility receipt UI makes no network requests and signs only decision m
   const consent = fs.readFileSync('packages/consent/receipts.mjs', 'utf8');
   const sharing = fs.readFileSync('packages/consent/sharing.mjs', 'utf8');
   const packet = fs.readFileSync('packages/packet/eligibility_receipt.mjs', 'utf8');
-  for (const [name, source] of [['receipt UI', ui], ['consent receipts', consent], ['consent sharing', sharing], ['receipt export', packet]]) {
+  const qrEncode = fs.readFileSync('apps/web/src/lib/qr-encode.mjs', 'utf8');
+  for (const [name, source] of [['receipt UI', ui], ['consent receipts', consent], ['consent sharing', sharing], ['receipt export', packet], ['qr encoder', qrEncode]]) {
     assert.doesNotMatch(source, /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(/, name);
   }
   assert.match(consent, /ELIGIBILITY_RECEIPT_FIELDS\.map/);
+  assert.match(ui, /decodeReceiptFragment/);
+  assert.match(ui, /BarcodeDetector/);
   assert.doesNotMatch(ui, /new FormData|localStorage|indexedDB|sessionStorage/);
   assert.doesNotMatch(sharing, /localStorage|indexedDB|sessionStorage/);
   const en = JSON.parse(fs.readFileSync('apps/web/src/i18n/en.json', 'utf8'));

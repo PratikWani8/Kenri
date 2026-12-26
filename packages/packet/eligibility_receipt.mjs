@@ -40,3 +40,54 @@ export function parseEligibilityReceipt(serialized) {
   const clean = JSON.parse(json);
   return { receipt: { alg: clean.alg, payload: clean.payload, signature: clean.signature }, publicKey: clean.public_key };
 }
+
+function toBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const base64 = typeof btoa === 'function'
+    ? btoa(binary)
+    : Buffer.from(bytes).toString('base64');
+  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(encoded) {
+  if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    throw new TypeError('Invalid base64url receipt fragment');
+  }
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (encoded.length % 4)) % 4);
+  if (typeof atob === 'function') {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  }
+  return Buffer.from(padded, 'base64').toString('utf8');
+}
+
+export function encodeReceiptFragment(serialized) {
+  const parsed = parseEligibilityReceipt(serialized);
+  const canonical = serializeEligibilityReceipt(parsed.receipt, parsed.publicKey);
+  const bytes = new TextEncoder().encode(canonical);
+  return `#receipt=${toBase64Url(bytes)}`;
+}
+
+export function decodeReceiptFragment(input) {
+  if (typeof input !== 'string' || input.length > 16384) {
+    throw new TypeError('Receipt URL fragment is missing or too large');
+  }
+  const hashIndex = input.indexOf('#');
+  const rawHash = hashIndex >= 0 ? input.slice(hashIndex + 1) : input;
+  const params = new URLSearchParams(rawHash);
+  const token = params.get('receipt');
+  if (!token) {
+    throw new TypeError('Missing receipt fragment parameter');
+  }
+  const json = fromBase64Url(token);
+  const parsed = parseEligibilityReceipt(json);
+  const canonical = serializeEligibilityReceipt(parsed.receipt, parsed.publicKey);
+  return { ...parsed, json: canonical };
+}

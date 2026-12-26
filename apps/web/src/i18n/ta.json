@@ -386,5 +386,18 @@
   "why.not_in_force": "இந்த விதிப் பதிப்பு இன்றைய தேதியை உள்ளடக்காததால் எந்த நிபந்தனையும் சரிபார்க்கப்படவில்லை.",
   "why.read_aloud": "உரக்கப் படி",
   "why.stop": "படிப்பதை நிறுத்து",
-  "why.no_local_voice": "உரக்கப் படிக்க, இந்த மொழிக்கான குரல் உங்கள் சாதனத்தில் நிறுவப்பட்டிருக்க வேண்டும். உங்கள் முடிவைத் தனிப்பட்டதாக வைத்திருக்க ஆன்லைன் குரல்கள் பயன்படுத்தப்படுவதில்லை."
+  "why.no_local_voice": "உரக்கப் படிக்க, இந்த மொழிக்கான குரல் உங்கள் சாதனத்தில் நிறுவப்பட்டிருக்க வேண்டும். உங்கள் முடிவைத் தனிப்பட்டதாக வைத்திருக்க ஆன்லைன் குரல்கள் பயன்படுத்தப்படுவதில்லை.",
+  "receipt.copy_fragment": "Copy #receipt link",
+  "receipt.fragment_copied": "Compact #receipt= link copied (stays in URL fragment, never sent to servers).",
+  "receipt.fragment_loaded": "Receipt loaded from #receipt= URL fragment and checked locally.",
+  "receipt.qr_heading": "Local offline QR code (#receipt= handoff):",
+  "receipt.qr_alt": "Answer-free eligibility receipt QR code",
+  "receipt.scan_image": "Scan QR image",
+  "receipt.scan_camera": "Scan with camera",
+  "receipt.stop_camera": "Stop camera",
+  "receipt.qr_decoded_ok": "QR receipt decoded locally.",
+  "receipt.qr_not_found": "No QR code found in the selected image. Paste the receipt JSON below instead.",
+  "receipt.qr_scan_unsupported": "Local QR scanning (BarcodeDetector) is not supported in this browser. Paste the receipt JSON below instead.",
+  "receipt.qr_scan_failed": "Could not scan QR receipt. Paste the receipt JSON below instead.",
+  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead."
 }

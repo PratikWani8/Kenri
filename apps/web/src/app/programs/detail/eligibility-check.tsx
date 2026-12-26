@@ -413,7 +413,7 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
           )}
         </section>
       )}
-      {decision && <EligibilityReceiptPanel key={`${decision.scheme_id}:${decision.decision_digest}`} decision={decision} />}
+      <EligibilityReceiptPanel key={decision ? `${decision.scheme_id}:${decision.decision_digest}` : "no-decision"} decision={decision} />
     </div>
   );
 }

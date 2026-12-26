@@ -4,3 +4,9 @@ export declare function parseEligibilityReceipt(serialized: string): {
   receipt: SignedEligibilityReceipt;
   publicKey: JsonWebKey;
 };
+export declare function encodeReceiptFragment(serialized: string): string;
+export declare function decodeReceiptFragment(input: string): {
+  receipt: SignedEligibilityReceipt;
+  publicKey: JsonWebKey;
+  json: string;
+};
