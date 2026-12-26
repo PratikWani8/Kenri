@@ -213,18 +213,87 @@ export async function draftSchemeWithAI({
   };
 }
 
-export function extractMetadataFromText(sourceUrl: string, rawText: string): Partial<BulkSchemeRow> {
-  const cleanUrl = sourceUrl.trim();
+const PRIVATE_OR_LOCAL_IPV4 = /^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(?:1[6-9]|2\d|3[0-1])\.)/;
+const PRIVATE_OR_LOCAL_IPV6 = /^(?:::1|::|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i;
+
+export function validateOfficialHttpsUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error("Enter a valid public https:// official URL.");
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Enter a valid public https:// official URL.");
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    PRIVATE_OR_LOCAL_IPV4.test(host) ||
+    PRIVATE_OR_LOCAL_IPV6.test(host) ||
+    !/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(host)
+  ) {
+    throw new Error("Enter a valid public https:// official URL.");
+  }
+
+  const cleanPath = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+  const normalized = `https://${host}${cleanPath}${parsed.search}${parsed.hash}`;
+  if (normalized.length > 800 || /\/([?#]|$)/.test(normalized)) {
+    throw new Error("Official URL exceeds 800 characters or ends with a trailing slash.");
+  }
+  return normalized;
+}
+
+export function inferOfficialSourceMetadata(sourceUrl: string): {
+  authority: string;
+  region: string;
+  jurisdiction: string;
+} {
   let authority = "Official Agency";
   let region = "Global";
   try {
-    const host = new URL(cleanUrl).hostname.toLowerCase();
-    if (host === "gov.uk" || host.endsWith(".gov.uk")) { authority = "GOV.UK"; region = "United Kingdom"; }
-    else if (host === "canada.ca" || host.endsWith(".canada.ca") || host.endsWith(".gc.ca")) { authority = "Government of Canada"; region = "Canada"; }
-    else if (host.endsWith(".gov")) { authority = host; region = "United States"; }
-    else if (host === "gov.in" || host.endsWith(".gov.in") || host.endsWith(".nic.in")) { authority = "Government of India"; region = "India"; }
-    else if (host === "europa.eu" || host.endsWith(".europa.eu")) { authority = "European Union"; region = "European Union"; }
-    else if (host.endsWith(".gov.au")) { authority = "Australian Government"; region = "Australia"; }
+    const host = new URL(sourceUrl.trim()).hostname.toLowerCase();
+    if (host === "gov.uk" || host.endsWith(".gov.uk")) {
+      authority = "GOV.UK";
+      region = "United Kingdom";
+    } else if (host === "canada.ca" || host.endsWith(".canada.ca") || host.endsWith(".gc.ca")) {
+      authority = "Government of Canada";
+      region = "Canada";
+    } else if (host === "data.gov" || host.endsWith(".data.gov")) {
+      authority = "Data.gov";
+      region = "United States";
+    } else if (host === "benefits.gov" || host.endsWith(".benefits.gov")) {
+      authority = "Benefits.gov";
+      region = "United States";
+    } else if (host.endsWith(".gov")) {
+      authority = host;
+      region = "United States";
+    } else if (host === "scholarships.gov.in" || host.endsWith(".scholarships.gov.in")) {
+      authority = "National Scholarship Portal (India)";
+      region = "India";
+    } else if (host === "myscheme.gov.in" || host.endsWith(".myscheme.gov.in")) {
+      authority = "MyScheme (Government of India)";
+      region = "India";
+    } else if (host === "gov.in" || host.endsWith(".gov.in") || host.endsWith(".nic.in")) {
+      authority = "Government of India";
+      region = "India";
+    } else if (host === "data.europa.eu") {
+      authority = "data.europa.eu";
+      region = "European Union";
+    } else if (host === "europa.eu" || host.endsWith(".europa.eu")) {
+      authority = "European Union";
+      region = "European Union";
+    } else if (host.endsWith(".gov.au")) { authority = "Australian Government"; region = "Australia"; }
     else if (host.endsWith(".gov.sg")) { authority = "Singapore Government"; region = "Singapore"; }
     else if (host === "gov.za" || host.endsWith(".gov.za")) { authority = "South African Government"; region = "South Africa"; }
     else if (host.endsWith(".gov.br")) { authority = "Governo Federal do Brasil"; region = "Brazil"; }
@@ -238,6 +307,48 @@ export function extractMetadataFromText(sourceUrl: string, rawText: string): Par
     else if (host.endsWith(".bund.de")) { authority = "Bundesregierung"; region = "Germany"; }
     else { authority = host; }
   } catch { /* Keep defaults if URL is incomplete. */ }
+  return { authority, region, jurisdiction: region };
+}
+
+export function extractMetadataFromText(
+  sourceUrl: string,
+  rawText: string,
+  options?: { strictHttps?: boolean },
+): Partial<BulkSchemeRow> {
+  const cleanUrl = options?.strictHttps ? validateOfficialHttpsUrl(sourceUrl) : sourceUrl.trim();
+  const inferred = inferOfficialSourceMetadata(cleanUrl);
+  let authority = inferred.authority;
+  let region = inferred.region;
+
+  const trimmedNotes = rawText.trim();
+  if (trimmedNotes.startsWith("{")) {
+    try {
+      const json = JSON.parse(trimmedNotes) as Record<string, unknown>;
+      if (json && typeof json === "object" && !Array.isArray(json)) {
+        const jsonTitle = typeof json.title === "string" ? json.title.trim() : "";
+        const jsonDesc = [json.description, json.summary, json.notes]
+          .find((value): value is string => typeof value === "string" && value.trim().length > 0)
+          ?.trim() ?? "";
+        if (jsonTitle) {
+          if (typeof json.region === "string" && json.region.trim()) region = json.region.trim().slice(0, 60);
+          if (typeof json.authority === "string" && json.authority.trim()) authority = json.authority.trim().slice(0, 100);
+          const category = typeof json.category === "string" && json.category.trim() ? json.category.trim().slice(0, 60) : undefined;
+          const description = (jsonDesc || jsonTitle).slice(0, 700);
+          return {
+            title: jsonTitle.slice(0, 150),
+            region,
+            ...(category ? { category } : {}),
+            authority,
+            source: cleanUrl,
+            description,
+            evidence: `Extracted from ${cleanUrl}: ${description.slice(0, 400)}`,
+          };
+        }
+      }
+    } catch {
+      // Fall through to plain-text extraction when text merely starts with "{".
+    }
+  }
 
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const title = (lines[0] ?? "").replace(/^#+\s*/, "").slice(0, 150);

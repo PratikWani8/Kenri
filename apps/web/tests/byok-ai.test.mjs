@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractMetadataFromText, MAX_BULK_ROWS, parseBulkInput } from "../src/lib/byok-ai.ts";
+import {
+  extractMetadataFromText,
+  MAX_BULK_ROWS,
+  parseBulkInput,
+  validateOfficialHttpsUrl,
+} from "../src/lib/byok-ai.ts";
 
 const validRow = {
   title: "Housing Support Grant",
@@ -318,4 +323,61 @@ test("draftSchemeWithAI rejects invalid or oversized questions_spec and rulepack
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("validateOfficialHttpsUrl and strict extractMetadataFromText support multi-country portals and reject HTTP", () => {
+  assert.equal(
+    validateOfficialHttpsUrl("https://catalog.data.gov/dataset/wic/"),
+    "https://catalog.data.gov/dataset/wic",
+  );
+  assert.throws(
+    () => extractMetadataFromText("http://scholarships.gov.in/scheme", "Post Matric Scholarship\nSupport details", { strictHttps: true }),
+    /https:\/\//i,
+  );
+  assert.throws(
+    () => extractMetadataFromText("https://localhost/internal", "Local\nTesting text", { strictHttps: true }),
+    /https:\/\//i,
+  );
+
+  const nsp = extractMetadataFromText(
+    "https://scholarships.gov.in/public/nmms",
+    "National Means-cum-Merit Scholarship\nAnnual scholarship for eligible Class 9 students.",
+    { strictHttps: true },
+  );
+  assert.equal(nsp.region, "India");
+  assert.equal(nsp.authority, "National Scholarship Portal (India)");
+  assert.equal(nsp.source, "https://scholarships.gov.in/public/nmms");
+
+  const dataGovJson = extractMetadataFromText(
+    "https://catalog.data.gov/dataset/snap-eligibility/",
+    JSON.stringify({
+      title: "SNAP Nutrition Aid",
+      description: "State-administered nutrition assistance benefits.",
+      category: "Food & nutrition",
+    }),
+    { strictHttps: true },
+  );
+  assert.equal(dataGovJson.region, "United States");
+  assert.equal(dataGovJson.authority, "Data.gov");
+  assert.equal(dataGovJson.category, "Food & nutrition");
+  assert.equal(dataGovJson.source, "https://catalog.data.gov/dataset/snap-eligibility");
+
+  const euPortal = extractMetadataFromText(
+    "https://data.europa.eu/data/datasets/youth-guarantee",
+    "EU Youth Guarantee\nSupport for training and employment across EU member states.",
+    { strictHttps: true },
+  );
+  assert.equal(euPortal.region, "European Union");
+  assert.equal(euPortal.authority, "data.europa.eu");
+
+  const emptyDescFallback = extractMetadataFromText(
+    "https://www.gov.uk/housing-support",
+    JSON.stringify({
+      title: "Housing Support",
+      description: "   ",
+      summary: "Monthly support for qualifying residents.",
+    }),
+    { strictHttps: true },
+  );
+  assert.equal(emptyDescFallback.description, "Monthly support for qualifying residents.");
 });

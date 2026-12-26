@@ -200,7 +200,7 @@ export function WorkspaceTools({
   function runUrlExtract() {
     setError(""); setStatus("");
     try {
-      const extracted = extractMetadataFromText(sourceUrl, sourceNotes);
+      const extracted = extractMetadataFromText(sourceUrl, sourceNotes, { strictHttps: true });
       onApplyDraft(extracted);
       setStatus("Metadata extracted into the proposal editor below.");
     } catch (err) {

@@ -1,6 +1,27 @@
 name: Stage official benefits
 on:
   workflow_dispatch:
+    inputs:
+      sources:
+        description: "Comma-separated adapters (govuk,datagov,canada,india-nsp,eu,rss,json-api)"
+        required: false
+        default: "govuk"
+        type: string
+      feed_url:
+        description: "Optional HTTPS feed URL override (for rss, json-api, or custom endpoint)"
+        required: false
+        default: ""
+        type: string
+      region:
+        description: "Optional region override for custom RSS/JSON feeds"
+        required: false
+        default: ""
+        type: string
+      authority:
+        description: "Optional authority override for custom RSS/JSON feeds"
+        required: false
+        default: ""
+        type: string
   schedule:
     - cron: "24 3 * * 1"
 
@@ -11,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  stage-govuk:
+  stage-official-programs:
     if: ${{ github.ref == 'refs/heads/main' && vars.WORKSPACE_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     environment: production
@@ -29,15 +50,35 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-      - name: Fetch official guide metadata
-        run: node scripts/import-govuk-programs.mjs > "$RUNNER_TEMP/govuk.json"
-      - name: Stage new or changed guide metadata
+      - name: Fetch official source metadata
+        env:
+          IMPORT_SOURCES: ${{ inputs.sources || vars.IMPORT_SOURCES || 'govuk' }}
+          IMPORT_FEED_URL: ${{ inputs.feed_url || '' }}
+          IMPORT_REGION: ${{ inputs.region || '' }}
+          IMPORT_AUTHORITY: ${{ inputs.authority || '' }}
+          INDIA_NSP_FEED_URL: ${{ vars.INDIA_NSP_FEED_URL || '' }}
+        run: |
+          args=(--sources "$IMPORT_SOURCES" --continue-on-error --out "$RUNNER_TEMP/official-imports.json")
+          if [ -n "$IMPORT_FEED_URL" ]; then
+            args+=(--feed-url "$IMPORT_FEED_URL")
+          fi
+          if [ -n "$IMPORT_REGION" ]; then
+            args+=(--region "$IMPORT_REGION")
+          fi
+          if [ -n "$IMPORT_AUTHORITY" ]; then
+            args+=(--authority "$IMPORT_AUTHORITY")
+          fi
+          node scripts/import-official-programs.mjs "${args[@]}"
+      - name: Stage new or changed official listings
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           PGSSLROOTCERT: ${{ github.workspace }}/supabase/supabase-prod-ca-2021.crt
           PGSSLMODE: verify-full
         run: |
           node scripts/configure-workspace-host.mjs --check
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 \
-            --set=payload="$(base64 -w0 "$RUNNER_TEMP/govuk.json")" \
-            --file=supabase/import-govuk.sql >> "$GITHUB_STEP_SUMMARY"
+          # Stream SQL via stdin so large multi-country feeds never exceed OS argv limits.
+          {
+            printf "select public.workspace_import_batch(convert_from(decode('"
+            base64 -w0 "$RUNNER_TEMP/official-imports.json"
+            printf "', 'base64'), 'UTF8')::jsonb) as changed_listings;\n"
+          } | psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 >> "$GITHUB_STEP_SUMMARY"
