@@ -1132,4 +1132,86 @@ begin
     raise exception 'Master admin self-approved revision did not update live listing in place';
   end if;
 end $$;
+
+-- Bulk triage RPC tests (#128)
+-- .002 = contributor, .004 = reviewer
+select set_config('request.jwt.claim.sub','20000000-0000-4000-8000-000000000002',true);
+do $$
+declare
+  b1 public.workspace_proposals;
+  b2 public.workspace_proposals;
+begin
+  b1 := public.workspace_save_spec(
+    null, null, 'Bulk triage proposal one', 'United Kingdom', 'Housing', 'Test Authority',
+    'First proposal prepared for moderator bulk triage.', 'https://example.gov/bulk-triage-1',
+    'Verified official source for bulk triage test one.', 'bulk-triage-1', '{}'::jsonb, '{}'::jsonb
+  );
+  b1 := public.workspace_transition(b1.id, b1.version, 'submit', '');
+  b2 := public.workspace_save_spec(
+    null, null, 'Bulk triage proposal two', 'United Kingdom', 'Housing', 'Test Authority',
+    'Second proposal prepared for moderator bulk triage.', 'https://example.gov/bulk-triage-2',
+    'Verified official source for bulk triage test two.', 'bulk-triage-2', '{}'::jsonb, '{}'::jsonb
+  );
+  b2 := public.workspace_transition(b2.id, b2.version, 'submit', '');
+  perform set_config('test.bulk_1', b1.id::text, true);
+  perform set_config('test.bulk_2', b2.id::text, true);
+
+  -- Contributor cannot bulk-triage.
+  begin
+    perform public.workspace_bulk_transition(
+      jsonb_build_array(jsonb_build_object('id', b1.id, 'expected_version', b1.version)),
+      'approve', 'Contributor must not bulk approve.'
+    );
+    raise sqlstate 'P0004' using message = 'Contributor executed bulk triage';
+  exception when raise_exception then null;
+  end;
+end $$;
+
+-- Reviewer submits own proposal and verifies short-note check + self-approve guard in bulk triage.
+select set_config('request.jwt.claim.sub','20000000-0000-4000-8000-000000000004',true);
+do $$
+declare
+  own_rev public.workspace_proposals;
+  b1_row public.workspace_proposals;
+  b2_row public.workspace_proposals;
+  res jsonb;
+begin
+  own_rev := public.workspace_save_spec(
+    null, null, 'Reviewer own bulk proposal', 'United Kingdom', 'Housing', 'Test Authority',
+    'Own submission to verify independent reviewer guard.', 'https://example.gov/bulk-self',
+    'Self-submitted evidence for bulk triage guard test.', 'bulk-triage-self', '{}'::jsonb, '{}'::jsonb
+  );
+  own_rev := public.workspace_transition(own_rev.id, own_rev.version, 'submit', '');
+
+  select * into b1_row from public.workspace_proposals where id = current_setting('test.bulk_1')::uuid;
+  select * into b2_row from public.workspace_proposals where id = current_setting('test.bulk_2')::uuid;
+
+  -- Note shorter than 10 characters must fail.
+  begin
+    perform public.workspace_bulk_transition(
+      jsonb_build_array(jsonb_build_object('id', b1_row.id, 'expected_version', b1_row.version)),
+      'approve', 'too short'
+    );
+    raise sqlstate 'P0004' using message = 'Bulk triage accepted short note';
+  exception when raise_exception then null;
+  end;
+
+  -- Batch containing two valid submissions plus reviewer's own submission approves 2 and skips 1.
+  res := public.workspace_bulk_transition(
+    jsonb_build_array(
+      jsonb_build_object('id', b1_row.id, 'expected_version', b1_row.version),
+      jsonb_build_object('id', b2_row.id, 'expected_version', b2_row.version),
+      jsonb_build_object('id', own_rev.id, 'expected_version', own_rev.version)
+    ),
+    'approve', 'Verified sources and coverage across submitted batch.'
+  );
+  if (res ->> 'updated_count')::integer <> 2 or (res ->> 'skipped_count')::integer <> 1 then
+    raise exception 'Unexpected bulk triage counts: %', res;
+  end if;
+
+  select * into own_rev from public.workspace_proposals where id = own_rev.id;
+  if own_rev.status <> 'submitted' then
+    raise exception 'Reviewer self-approved own submission via bulk triage';
+  end if;
+end $$;
 rollback;

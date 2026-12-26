@@ -169,6 +169,8 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
   const [editorialSummary, setEditorialSummary] = useState<EditorialSummary | null>(null);
   const [summaryError, setSummaryError] = useState("");
   const [selected, setSelected] = useState<string>();
+  const [bulkSelected, setBulkSelected] = useState<Record<string, number>>({});
+  const [bulkNote, setBulkNote] = useState("");
   const [creating, setCreating] = useState(false);
   const [edits, setEdits] = useState<DraftEdits>();
   const [error, setError] = useState("");
@@ -327,6 +329,8 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
   function changeQueue(nextFilter: Status | "", nextPage = 0) {
     if (!leaveEditor()) return;
     setSelected(undefined);
+    setBulkSelected({});
+    setBulkNote("");
     setCreating(false);
     setEvents([]);
     setFilter(nextFilter);
@@ -641,18 +645,127 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
               if (leaveEditor()) { setSelected(undefined); setRevisingLive(null); setCreating(true); }
             }}>New listing <Icon name="arrow" /></button>
             {proposals.length ? <ul>
-              {proposals.map((proposal) => (
-                <li key={proposal.id}><button type="button" disabled={busy} aria-pressed={item?.id === proposal.id}
-                  onClick={() => {
-                    if (proposal.id === selected || !leaveEditor()) return;
-                    setEvents([]);
-                    setCreating(false);
-                    setSelected(proposal.id);
-                  }}>
-                  <span>{proposal.title}</span><small>{isRevisionProposal(proposal) ? "Revision" : "New listing"} · {statuses[proposal.status]}</small>
-                </button></li>
-              ))}
+              {proposals.map((proposal) => {
+                const canBulkSelect =
+                  isEditorialReviewer(member?.role) &&
+                  proposal.status === "submitted" &&
+                  (proposal.author_id !== member?.id || member?.role === "master_admin");
+                const isChecked = Object.hasOwn(bulkSelected, proposal.id);
+                return (
+                  <li key={proposal.id}>
+                    {canBulkSelect && (
+                      <label className="workspace-bulk-check">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={busy}
+                          aria-label={`Select ${proposal.title} for bulk triage`}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            const { id, version } = proposal;
+                            setBulkSelected((prev) => {
+                              if (checked) return { ...prev, [id]: version };
+                              const next = { ...prev };
+                              delete next[id];
+                              return next;
+                            });
+                          }}
+                        />
+                      </label>
+                    )}
+                    <button type="button" disabled={busy} aria-pressed={item?.id === proposal.id}
+                      onClick={() => {
+                        if (proposal.id === selected || !leaveEditor()) return;
+                        setEvents([]);
+                        setCreating(false);
+                        setSelected(proposal.id);
+                      }}>
+                      <span>{proposal.title}</span><small>{isRevisionProposal(proposal) ? "Revision" : "New listing"} · {statuses[proposal.status]}</small>
+                    </button>
+                  </li>
+                );
+              })}
             </ul> : <p>There are no submissions in this queue yet.</p>}
+            {isEditorialReviewer(member?.role) && Object.keys(bulkSelected).length > 0 && (
+              <form
+                className="workspace-actions"
+                aria-label="Bulk triage actions"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+                  const action = submitter?.value as "approve" | "request_changes" | undefined;
+                  if (busy || !action || (action !== "approve" && action !== "request_changes")) return;
+                  const note = bulkNote.trim();
+                  if (note.length < 10) {
+                    setError("Add a review note of at least 10 characters for bulk triage.");
+                    return;
+                  }
+                  const payload = Object.entries(bulkSelected).map(([id, expected_version]) => ({
+                    id,
+                    expected_version,
+                  }));
+                  if (payload.length === 0) {
+                    setBulkSelected({});
+                    return;
+                  }
+                  void (async () => {
+                    setBusy(true);
+                    setError("");
+                    setMessage("");
+                    try {
+                      const res = await client.rpc("workspace_bulk_transition", {
+                        items: payload,
+                        action_input: action,
+                        note_input: note,
+                      });
+                      if (res.error) throw new Error(res.error.message);
+                      const summary = res.data as { updated_count?: number; skipped_count?: number } | null;
+                      const verb = action === "approve" ? "approved" : "returned";
+                      const updated = summary?.updated_count ?? 0;
+                      const skipped = summary?.skipped_count ?? 0;
+                      if (updated > 0) {
+                        setBulkSelected({});
+                        setBulkNote("");
+                      }
+                      setMessage(
+                        skipped > 0
+                          ? `Bulk ${verb} ${updated} proposal(s); skipped ${skipped}.`
+                          : `Bulk ${verb} ${updated} proposal(s).`,
+                      );
+                    } catch (failure) {
+                      setError(failure instanceof Error ? failure.message : "Bulk triage failed. Try again.");
+                    } finally {
+                      setBusy(false);
+                      setRefresh((value) => value + 1);
+                    }
+                  })();
+                }}
+              >
+                <label>
+                  Shared review note ({Object.keys(bulkSelected).length} selected, min 10 chars)
+                  <textarea
+                    value={bulkNote}
+                    onChange={(event) => setBulkNote(event.currentTarget.value)}
+                    minLength={10}
+                    maxLength={1000}
+                    rows={2}
+                    required
+                    disabled={busy}
+                  />
+                </label>
+                <div className="actions">
+                  <button type="submit" value="approve" className="primary" disabled={busy}>
+                    Approve selected ({Object.keys(bulkSelected).length})
+                  </button>
+                  <button type="submit" value="request_changes" className="secondary" disabled={busy}>
+                    Request changes ({Object.keys(bulkSelected).length})
+                  </button>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setBulkSelected({})}>
+                    Clear
+                  </button>
+                </div>
+              </form>
+            )}
             {(page > 0 || total > queuePageSize) && <div className="actions workspace-pagination" aria-label="Queue pagination">
               <button className="secondary" type="button" disabled={busy || page === 0} onClick={() => changeQueue(filter, page - 1)}>Previous</button>
               <button className="secondary" type="button" disabled={busy || (page + 1) * queuePageSize >= total} onClick={() => changeQueue(filter, page + 1)}>Next</button>
