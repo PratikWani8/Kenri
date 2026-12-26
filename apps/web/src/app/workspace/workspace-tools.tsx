@@ -14,19 +14,71 @@ import { loadWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
 import { useI18n } from "../locale-provider";
 import { BundleVerifyPanel } from "./bundle-verify-panel";
 
+export type RuleType = "bool" | "int" | "money" | "date";
 export type RuleOperator = ">=" | "<=" | ">" | "<" | "==";
 export type RuleKind = "require" | "exclude" | "verify";
+
+export interface RuleDates {
+  effectiveFrom: string;
+  effectiveTo?: string;
+  reviewBy: string;
+}
 
 export interface CriteriaRule {
   id: string;
   label: string;
-  type: "bool" | "int";
+  type: RuleType;
   minAgeOrVal: number;
   expectedBool: boolean;
   operator?: RuleOperator;
   kind?: RuleKind;
   min?: number;
   max?: number;
+  currency?: string;
+  dateValue?: string;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+
+export function validateRuleDates(dates: RuleDates): string[] {
+  const errors: string[] = [];
+  if (!ISO_DATE_RE.test(dates.effectiveFrom)) {
+    errors.push("Effective from date must be in YYYY-MM-DD format.");
+  }
+  if (dates.effectiveTo && !ISO_DATE_RE.test(dates.effectiveTo)) {
+    errors.push("Effective to date must be in YYYY-MM-DD format.");
+  }
+  if (
+    ISO_DATE_RE.test(dates.effectiveFrom) &&
+    dates.effectiveTo &&
+    ISO_DATE_RE.test(dates.effectiveTo) &&
+    dates.effectiveTo < dates.effectiveFrom
+  ) {
+    errors.push("Effective to date cannot be earlier than effective from date.");
+  }
+  if (dates.reviewBy && !ISO_DATE_RE.test(dates.reviewBy)) {
+    errors.push("Review by date must be in YYYY-MM-DD format.");
+  }
+  return errors;
+}
+
+export function validateRule(r: CriteriaRule): string[] {
+  const errors: string[] = [];
+  if (r.type === "money") {
+    if (!Number.isFinite(r.minAgeOrVal)) {
+      errors.push(`Rule "${r.id}": money amount must be a valid number.`);
+    }
+    const code = (r.currency ?? "").trim().toUpperCase();
+    if (!CURRENCY_CODE_RE.test(code)) {
+      errors.push(`Rule "${r.id}": currency must be a 3-letter ISO 4217 code (e.g. INR, USD, EUR).`);
+    }
+  } else if (r.type === "date" && (r.kind ?? "require") !== "verify") {
+    if (!r.dateValue || !ISO_DATE_RE.test(r.dateValue)) {
+      errors.push(`Rule "${r.id}": date value must be in YYYY-MM-DD format.`);
+    }
+  }
+  return errors;
 }
 
 const BULK_CSV_TEMPLATE = [
@@ -50,11 +102,11 @@ const BULK_JSON_TEMPLATE = JSON.stringify(
   2,
 );
 
-export function buildSpecsFromRules(slug: string, rules: CriteriaRule[]) {
+export function buildSpecsFromRules(slug: string, rules: CriteriaRule[], dates?: RuleDates) {
   if (rules.length === 0) return { questions_spec: {}, rulepack_spec: {} };
   const cleanSlug = (slug || "custom-scheme").toLowerCase().replace(/[^a-z0-9-]+/g, "-");
-  const questions_spec: Record<string, { label: string; min?: number; max?: number }> = {};
-  const inputs: Array<{ id: string; type: "bool" | "int" }> = [];
+  const questions_spec: Record<string, { label: string; min?: number; max?: number; currency?: string }> = {};
+  const inputs: Array<{ id: string; type: RuleType; currency?: string }> = [];
   const criteria: Array<{ id: string; description: string; kind: RuleKind; when?: string }> = [];
   const seenIds = new Set<string>();
 
@@ -63,15 +115,21 @@ export function buildSpecsFromRules(slug: string, rules: CriteriaRule[]) {
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
 
-    const qMeta: { label: string; min?: number; max?: number } = {
+    const qMeta: { label: string; min?: number; max?: number; currency?: string } = {
       label: r.label.trim() || id,
     };
-    if (r.type === "int") {
+    if (r.type === "int" || r.type === "money") {
       if (typeof r.min === "number" && Number.isFinite(r.min)) qMeta.min = r.min;
       if (typeof r.max === "number" && Number.isFinite(r.max)) qMeta.max = r.max;
     }
+    const inputSpec: { id: string; type: RuleType; currency?: string } = { id, type: r.type };
+    if (r.type === "money" && r.currency?.trim()) {
+      const code = r.currency.trim().toUpperCase();
+      qMeta.currency = code;
+      inputSpec.currency = code;
+    }
     questions_spec[id] = qMeta;
-    inputs.push({ id, type: r.type });
+    inputs.push(inputSpec);
 
     const kind: RuleKind = r.kind ?? "require";
     const op: RuleOperator = r.operator ?? ">=";
@@ -82,13 +140,33 @@ export function buildSpecsFromRules(slug: string, rules: CriteriaRule[]) {
         kind: "verify",
       });
     } else {
+      let when: string;
+      if (r.type === "int" || r.type === "money") {
+        when = `${id} ${op} ${r.minAgeOrVal}`;
+      } else if (r.type === "date") {
+        when = `${id} ${op} "${r.dateValue ?? ""}"`;
+      } else {
+        when = `${id} == ${r.expectedBool ? "true" : "false"}`;
+      }
       criteria.push({
         id: `check_${id}`,
         description: r.label.trim() || id,
         kind,
-        when: r.type === "int" ? `${id} ${op} ${r.minAgeOrVal}` : `${id} == ${r.expectedBool ? "true" : "false"}`,
+        when,
       });
     }
+  }
+
+  const effective: { from: string; to?: string } = {
+    from: dates?.effectiveFrom?.trim() || "",
+  };
+  if (dates?.effectiveTo?.trim()) {
+    effective.to = dates.effectiveTo.trim();
+  }
+
+  const provenance: { review_by?: string } = {};
+  if (dates?.reviewBy?.trim()) {
+    provenance.review_by = dates.reviewBy.trim();
   }
 
   return {
@@ -97,12 +175,85 @@ export function buildSpecsFromRules(slug: string, rules: CriteriaRule[]) {
       id: `community.${cleanSlug}`,
       version: "0.1.0",
       status: "draft",
-      effective: { from: "2026-01-01", to: "2099-12-31" },
-      provenance: { review_by: "2099-12-31" },
+      effective,
+      provenance,
       inputs,
       criteria,
     },
   };
+}
+
+export function hydrateRulesFromSpecs(
+  questionsSpec: Record<string, { label?: string; min?: number; max?: number; currency?: string }> | null | undefined,
+  rulepackSpec: {
+    id?: string;
+    effective?: { from?: string; to?: string | null };
+    provenance?: { review_by?: string };
+    inputs?: Array<{ id?: string; type?: string; currency?: string }>;
+    criteria?: Array<{ id?: string; description?: string; kind?: string; when?: string }>;
+  } | null | undefined,
+): { slug: string; rules: CriteriaRule[]; dates: RuleDates } {
+  const rawId = typeof rulepackSpec?.id === "string" ? rulepackSpec.id : "";
+  const slug = rawId.startsWith("community.") ? rawId.slice("community.".length) : rawId || "custom-scheme";
+  const dates: RuleDates = {
+    effectiveFrom: typeof rulepackSpec?.effective?.from === "string" ? rulepackSpec.effective.from : "",
+    effectiveTo: typeof rulepackSpec?.effective?.to === "string" ? rulepackSpec.effective.to : undefined,
+    reviewBy: typeof rulepackSpec?.provenance?.review_by === "string" ? rulepackSpec.provenance.review_by : "",
+  };
+
+  const inputs = Array.isArray(rulepackSpec?.inputs) ? rulepackSpec.inputs : [];
+  const criteria = Array.isArray(rulepackSpec?.criteria) ? rulepackSpec.criteria : [];
+  const qSpec = questionsSpec && typeof questionsSpec === "object" ? questionsSpec : {};
+
+  const rules: CriteriaRule[] = inputs
+    .filter((inp): inp is { id: string; type?: string; currency?: string } => Boolean(inp?.id))
+    .map((inp) => {
+      const id = inp.id;
+      const meta = qSpec[id];
+      const rawType = inp.type;
+      const type: RuleType =
+        rawType === "int" || rawType === "money" || rawType === "date" || rawType === "bool" ? rawType : "bool";
+
+      const crit = criteria.find(
+        (c) => c.id === `check_${id}` || c.id === `verify_${id}` || (typeof c.when === "string" && c.when.startsWith(`${id} `)),
+      );
+      const kind: RuleKind =
+        crit?.kind === "exclude" || crit?.kind === "verify" || crit?.kind === "require" ? crit.kind : "require";
+
+      const rule: CriteriaRule = {
+        id,
+        label: meta?.label ?? crit?.description ?? id,
+        type,
+        minAgeOrVal: 0,
+        expectedBool: true,
+        operator: ">=",
+        kind,
+      };
+      if (typeof meta?.min === "number" && Number.isFinite(meta.min)) rule.min = meta.min;
+      if (typeof meta?.max === "number" && Number.isFinite(meta.max)) rule.max = meta.max;
+      if (type === "money") {
+        rule.currency = (inp.currency ?? meta?.currency ?? "").toUpperCase() || undefined;
+      }
+
+      if (typeof crit?.when === "string") {
+        const match = crit.when.match(/^\S+\s*(>=|<=|>|<|==)\s*(.+)$/);
+        if (match) {
+          rule.operator = match[1] as RuleOperator;
+          const rhs = match[2].trim();
+          if (type === "bool") {
+            rule.expectedBool = rhs === "true";
+          } else if (type === "int" || type === "money") {
+            const num = Number(rhs);
+            if (Number.isFinite(num)) rule.minAgeOrVal = num;
+          } else if (type === "date") {
+            rule.dateValue = rhs.replace(/^["']|["']$/g, "");
+          }
+        }
+      }
+      return rule;
+    });
+
+  return { slug, rules, dates };
 }
 
 export function WorkspaceTools({
@@ -144,6 +295,11 @@ export function WorkspaceTools({
     { id: "resident", label: "Does the applicant live in the qualifying region?", type: "bool", minAgeOrVal: 0, expectedBool: true, operator: ">=", kind: "require" },
   ]);
   const [ruleSlug, setRuleSlug] = useState("custom-scheme");
+  const [ruleDates, setRuleDates] = useState<RuleDates>({
+    effectiveFrom: new Date().toISOString().slice(0, 10),
+    effectiveTo: "",
+    reviewBy: "",
+  });
   const [sampleAnswers, setSampleAnswers] = useState<Record<string, string>>({});
   const [dryRunResult, setDryRunResult] = useState<WasmDecision | null>(null);
   const testSeqRef = useRef(0);
@@ -250,7 +406,19 @@ export function WorkspaceTools({
       setError("Each condition must have a unique Input ID.");
       return;
     }
-    const specs = buildSpecsFromRules(ruleSlug, rules);
+    const dateErrors = validateRuleDates(ruleDates);
+    if (dateErrors.length > 0) {
+      setError(dateErrors[0]);
+      return;
+    }
+    for (const r of rules) {
+      const ruleErrors = validateRule(r);
+      if (ruleErrors.length > 0) {
+        setError(ruleErrors[0]);
+        return;
+      }
+    }
+    const specs = buildSpecsFromRules(ruleSlug, rules, ruleDates);
     onApplyDraft({ slug: ruleSlug, ...specs });
     setStatus("Interactive eligibility questions and rules attached to the current draft.");
   }
@@ -258,7 +426,7 @@ export function WorkspaceTools({
   async function testRulesInWasm() {
     setError(""); setStatus(""); setDryRunResult(null);
     const seq = ++testSeqRef.current;
-    const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules);
+    const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules, ruleDates);
     try {
       const wasmResult = await loadWasmEngine();
       if (seq !== testSeqRef.current) return;
@@ -267,14 +435,16 @@ export function WorkspaceTools({
         setError(`Go WebAssembly engine could not load in this tab${reasonText}.`);
         return;
       }
-      const answers: Record<string, number | boolean> = {};
+      const answers: Record<string, number | boolean | string> = {};
       for (const r of rules) {
         const id = r.id.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_");
         const raw = sampleAnswers[id];
         if (!id || !raw) continue;
-        if (r.type === "int") {
+        if (r.type === "int" || r.type === "money") {
           const parsed = Number(raw);
-          if (Number.isFinite(parsed)) answers[id] = Math.trunc(parsed);
+          if (Number.isFinite(parsed)) answers[id] = r.type === "int" ? Math.trunc(parsed) : parsed;
+        } else if (r.type === "date") {
+          answers[id] = raw;
         } else if (raw === "true" || raw === "false") {
           answers[id] = raw === "true";
         }
@@ -388,6 +558,17 @@ export function WorkspaceTools({
           <label>Scheme slug (used for rulepack ID)
             <input value={ruleSlug} onChange={(e) => updateRuleSlug(e.target.value)} placeholder="e.g. winter-fuel-payment" />
           </label>
+          <div className="workspace-fields-row">
+            <label>Effective from
+              <input type="date" value={ruleDates.effectiveFrom} onChange={(e) => setRuleDates((d) => ({ ...d, effectiveFrom: e.target.value }))} />
+            </label>
+            <label>Effective to (optional)
+              <input type="date" value={ruleDates.effectiveTo ?? ""} onChange={(e) => setRuleDates((d) => ({ ...d, effectiveTo: e.target.value }))} />
+            </label>
+            <label>Review by
+              <input type="date" value={ruleDates.reviewBy} onChange={(e) => setRuleDates((d) => ({ ...d, reviewBy: e.target.value }))} />
+            </label>
+          </div>
           {rules.map((r, idx) => (
             <div key={idx} role="group" aria-label={`Condition ${idx + 1}`} className="panel workspace-rule-card filters">
               <label>Input ID <input value={r.id} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, id: e.target.value } : x))} /></label>
@@ -400,12 +581,40 @@ export function WorkspaceTools({
                 </select>
               </label>
               <label>Type
-                <select value={r.type} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, type: e.target.value as "bool" | "int" } : x))}>
+                <select value={r.type} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, type: e.target.value as RuleType } : x))}>
                   <option value="bool">Yes / No</option>
                   <option value="int">Number</option>
+                  <option value="money">Money</option>
+                  <option value="date">Date</option>
                 </select>
               </label>
-              {r.type === "int" ? (
+              {r.type === "int" || r.type === "money" ? (
+                <>
+                  {r.type === "money" && (
+                    <label>Currency (ISO 4217)
+                      <input value={r.currency ?? ""} maxLength={3} placeholder="e.g. INR" onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, currency: e.target.value.toUpperCase() } : x))} />
+                    </label>
+                  )}
+                  <label>Operator
+                    <select value={r.operator ?? ">="} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, operator: e.target.value as RuleOperator } : x))}>
+                      <option value=">=">&gt;=</option>
+                      <option value="<=">&lt;=</option>
+                      <option value=">">&gt;</option>
+                      <option value="<">&lt;</option>
+                      <option value="==">==</option>
+                    </select>
+                  </label>
+                  <label>{r.type === "money" ? "Amount" : "Threshold"}
+                    <input type="number" value={r.minAgeOrVal} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, minAgeOrVal: Number(e.target.value) || 0 } : x))} />
+                  </label>
+                  <label>Min bound
+                    <input type="number" value={r.min ?? ""} placeholder="Optional" onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, min: e.target.value === "" ? undefined : Number(e.target.value) } : x))} />
+                  </label>
+                  <label>Max bound
+                    <input type="number" value={r.max ?? ""} placeholder="Optional" onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, max: e.target.value === "" ? undefined : Number(e.target.value) } : x))} />
+                  </label>
+                </>
+              ) : r.type === "date" ? (
                 <>
                   <label>Operator
                     <select value={r.operator ?? ">="} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, operator: e.target.value as RuleOperator } : x))}>
@@ -416,14 +625,8 @@ export function WorkspaceTools({
                       <option value="==">==</option>
                     </select>
                   </label>
-                  <label>Threshold
-                    <input type="number" value={r.minAgeOrVal} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, minAgeOrVal: Number(e.target.value) || 0 } : x))} />
-                  </label>
-                  <label>Min bound
-                    <input type="number" value={r.min ?? ""} placeholder="Optional" onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, min: e.target.value === "" ? undefined : Number(e.target.value) } : x))} />
-                  </label>
-                  <label>Max bound
-                    <input type="number" value={r.max ?? ""} placeholder="Optional" onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, max: e.target.value === "" ? undefined : Number(e.target.value) } : x))} />
+                  <label>Date value
+                    <input type="date" value={r.dateValue ?? ""} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, dateValue: e.target.value } : x))} />
                   </label>
                 </>
               ) : (
@@ -455,9 +658,13 @@ export function WorkspaceTools({
               {rules.map((r, idx) => {
                 const id = r.id.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_");
                 if (!id) return null;
-                return r.type === "int" ? (
-                  <label key={`${id}-${idx}`}>{id}
+                return r.type === "int" || r.type === "money" ? (
+                  <label key={`${id}-${idx}`}>{id}{r.type === "money" && r.currency ? ` (${r.currency})` : ""}
                     <input type="number" value={sampleAnswers[id] ?? ""} onChange={(e) => updateSampleAnswer(id, e.target.value)} />
+                  </label>
+                ) : r.type === "date" ? (
+                  <label key={`${id}-${idx}`}>{id}
+                    <input type="date" value={sampleAnswers[id] ?? ""} onChange={(e) => updateSampleAnswer(id, e.target.value)} />
                   </label>
                 ) : (
                   <label key={`${id}-${idx}`}>{id}
