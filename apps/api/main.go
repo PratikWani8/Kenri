@@ -26,11 +26,11 @@ import (
 )
 
 const (
-	maxBodyBytes            = 1 << 20 // 1 MB
-	defaultWorkerTimeout    = 5 * time.Second
-	workerAuthEnvVar        = "WORKER_PACKET_AUTH_TOKEN"
-	workerURLEnvVar         = "PACKET_WORKER_URL"
-	workerTimeoutEnvVar     = "PACKET_WORKER_TIMEOUT"
+	maxBodyBytes         = 1 << 20 // 1 MB
+	defaultWorkerTimeout = 5 * time.Second
+	workerAuthEnvVar     = "WORKER_PACKET_AUTH_TOKEN"
+	workerURLEnvVar      = "PACKET_WORKER_URL"
+	workerTimeoutEnvVar  = "PACKET_WORKER_TIMEOUT"
 )
 
 // PacketWorkerConfig configures forwarding from POST /v1/packets to worker-packet.
@@ -676,9 +676,11 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 		upResp, err := workerClient.Do(upReq)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+				metrics.RecordPacketOutcome("timeout")
 				writeError(w, http.StatusGatewayTimeout, "packet_timeout", "packet generation timed out")
 				return
 			}
+			metrics.RecordPacketOutcome("error")
 			writeError(w, http.StatusBadGateway, "packet_worker_error", "packet generation service failed")
 			return
 		}
@@ -686,6 +688,7 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 
 		rawBody, err := io.ReadAll(io.LimitReader(upResp.Body, maxBodyBytes+1))
 		if err != nil || len(rawBody) > maxBodyBytes {
+			metrics.RecordPacketOutcome("error")
 			writeError(w, http.StatusBadGateway, "packet_worker_error", "invalid response from packet service")
 			return
 		}
@@ -693,27 +696,34 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 		if upResp.StatusCode != http.StatusOK {
 			switch upResp.StatusCode {
 			case http.StatusNotFound:
+				metrics.RecordPacketOutcome("not_found")
 				writeError(w, http.StatusNotFound, "template_not_found", "packet template not found")
 			case http.StatusUnprocessableEntity:
+				metrics.RecordPacketOutcome("error")
 				writeError(w, http.StatusUnprocessableEntity, "missing_required_field", "required packet field is missing")
 			case http.StatusUnauthorized, http.StatusForbidden:
+				metrics.RecordPacketOutcome("error")
 				writeError(w, http.StatusBadGateway, "packet_worker_error", "packet generation service unavailable")
 			default:
+				metrics.RecordPacketOutcome("error")
 				writeError(w, http.StatusBadGateway, "packet_worker_error", "packet generation failed")
 			}
 			return
 		}
 
 		if !isJSONContentType(upResp.Header.Get("Content-Type")) {
+			metrics.RecordPacketOutcome("error")
 			writeError(w, http.StatusBadGateway, "packet_worker_error", "invalid response from packet service")
 			return
 		}
 
 		var rendered map[string]any
 		if err := json.Unmarshal(rawBody, &rendered); err != nil {
+			metrics.RecordPacketOutcome("error")
 			writeError(w, http.StatusBadGateway, "packet_worker_error", "invalid response from packet service")
 			return
 		}
+		metrics.RecordPacketOutcome("ok")
 
 		writeJSON(w, http.StatusOK, map[string]any{"data": rendered})
 	})
