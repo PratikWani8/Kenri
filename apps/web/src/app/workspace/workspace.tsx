@@ -476,6 +476,15 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
         <div id="workspace-panel-builder" role="tabpanel" aria-labelledby="workspace-tab-builder" hidden={workspaceTab !== "builder"}>
           <WorkspaceTools
             client={client}
+            initialProposal={
+              editable && item
+                ? {
+                    id: item.id,
+                    questions_spec: item.questions_spec as Record<string, unknown> | null,
+                    rulepack_spec: item.rulepack_spec as Record<string, unknown> | null,
+                  }
+                : null
+            }
             onBulkDone={({ submitted, skipped }) => {
               setMessage(`Submitted ${submitted} scheme(s).${skipped ? ` Skipped ${skipped} invalid row(s).` : ""}`);
               setRefresh((value) => value + 1);
