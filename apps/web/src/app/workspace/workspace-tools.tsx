@@ -14,72 +14,31 @@ import { loadWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
 import { useI18n } from "../locale-provider";
 import { BundleVerifyPanel } from "./bundle-verify-panel";
 
-export type RuleType = "bool" | "int" | "money" | "date";
-export type RuleOperator = ">=" | "<=" | ">" | "<" | "==";
-export type RuleKind = "require" | "exclude" | "verify";
+import {
+  buildSpecsFromRules,
+  hydrateRulesFromSpecs,
+  validateRule,
+  validateRuleDates,
+  type CriteriaRule,
+  type HydratedRules,
+  type RuleDates,
+  type RuleKind,
+  type RuleOperator,
+  type RuleType,
+} from "../../lib/rule-builder";
 
-export interface RuleDates {
-  effectiveFrom: string;
-  effectiveTo?: string;
-  reviewBy: string;
-}
-
-export interface CriteriaRule {
-  id: string;
-  label: string;
-  type: RuleType;
-  minAgeOrVal: number;
-  expectedBool: boolean;
-  operator?: RuleOperator;
-  kind?: RuleKind;
-  min?: number;
-  max?: number;
-  currency?: string;
-  dateValue?: string;
-}
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
-
-export function validateRuleDates(dates: RuleDates): string[] {
-  const errors: string[] = [];
-  if (!ISO_DATE_RE.test(dates.effectiveFrom)) {
-    errors.push("Effective from date must be in YYYY-MM-DD format.");
-  }
-  if (dates.effectiveTo && !ISO_DATE_RE.test(dates.effectiveTo)) {
-    errors.push("Effective to date must be in YYYY-MM-DD format.");
-  }
-  if (
-    ISO_DATE_RE.test(dates.effectiveFrom) &&
-    dates.effectiveTo &&
-    ISO_DATE_RE.test(dates.effectiveTo) &&
-    dates.effectiveTo < dates.effectiveFrom
-  ) {
-    errors.push("Effective to date cannot be earlier than effective from date.");
-  }
-  if (dates.reviewBy && !ISO_DATE_RE.test(dates.reviewBy)) {
-    errors.push("Review by date must be in YYYY-MM-DD format.");
-  }
-  return errors;
-}
-
-export function validateRule(r: CriteriaRule): string[] {
-  const errors: string[] = [];
-  if (r.type === "money") {
-    if (!Number.isFinite(r.minAgeOrVal)) {
-      errors.push(`Rule "${r.id}": money amount must be a valid number.`);
-    }
-    const code = (r.currency ?? "").trim().toUpperCase();
-    if (!CURRENCY_CODE_RE.test(code)) {
-      errors.push(`Rule "${r.id}": currency must be a 3-letter ISO 4217 code (e.g. INR, USD, EUR).`);
-    }
-  } else if (r.type === "date" && (r.kind ?? "require") !== "verify") {
-    if (!r.dateValue || !ISO_DATE_RE.test(r.dateValue)) {
-      errors.push(`Rule "${r.id}": date value must be in YYYY-MM-DD format.`);
-    }
-  }
-  return errors;
-}
+export {
+  buildSpecsFromRules,
+  hydrateRulesFromSpecs,
+  validateRule,
+  validateRuleDates,
+  type CriteriaRule,
+  type HydratedRules,
+  type RuleDates,
+  type RuleKind,
+  type RuleOperator,
+  type RuleType,
+};
 
 const BULK_CSV_TEMPLATE = [
   "title,region,category,authority,source,description,evidence",
@@ -258,10 +217,16 @@ export function hydrateRulesFromSpecs(
 
 export function WorkspaceTools({
   client,
+  initialProposal,
   onApplyDraft,
   onBulkDone,
 }: {
   client: SupabaseClient;
+  initialProposal?: {
+    id?: string;
+    questions_spec?: Record<string, unknown> | null;
+    rulepack_spec?: Record<string, unknown> | null;
+  } | null;
   onApplyDraft: (draft: Partial<BulkSchemeRow>) => void;
   onBulkDone: (summary: { submitted: number; skipped: number }) => void;
 }) {
@@ -319,11 +284,37 @@ export function WorkspaceTools({
     setRuleSlug(next);
   }
 
+  function updateRuleDates(patch: Partial<RuleDates>) {
+    testSeqRef.current += 1;
+    setDryRunResult(null);
+    setRuleDates((prev) => ({ ...prev, ...patch }));
+  }
+
   function updateSampleAnswer(id: string, value: string) {
     testSeqRef.current += 1;
     setDryRunResult(null);
     setSampleAnswers((prev) => ({ ...prev, [id]: value }));
   }
+
+  const hydratedProposalIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const nextId = initialProposal?.id;
+    if (!nextId || hydratedProposalIdRef.current === nextId) return;
+    hydratedProposalIdRef.current = nextId;
+    const hydrated = hydrateRulesFromSpecs(
+      initialProposal.questions_spec as Record<string, { label?: string; min?: number; max?: number; currency?: string }> | null,
+      initialProposal.rulepack_spec as Parameters<typeof hydrateRulesFromSpecs>[1],
+    );
+    testSeqRef.current += 1;
+    setDryRunResult(null);
+    setSampleAnswers({});
+    setRuleSlug(hydrated.slug);
+    setRuleDates(hydrated.dates);
+    if (hydrated.rules.length > 0) setRules(hydrated.rules);
+    if (hydrated.errors.length > 0) {
+      setError(hydrated.errors[0]);
+    }
+  }, [initialProposal?.id, initialProposal?.questions_spec, initialProposal?.rulepack_spec]);
 
   useEffect(() => {
     try {
@@ -425,6 +416,18 @@ export function WorkspaceTools({
 
   async function testRulesInWasm() {
     setError(""); setStatus(""); setDryRunResult(null);
+    const dateErrors = validateRuleDates(ruleDates);
+    if (dateErrors.length > 0) {
+      setError(dateErrors[0]);
+      return;
+    }
+    for (const r of rules) {
+      const ruleErrors = validateRule(r);
+      if (ruleErrors.length > 0) {
+        setError(ruleErrors[0]);
+        return;
+      }
+    }
     const seq = ++testSeqRef.current;
     const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules, ruleDates);
     try {
@@ -560,13 +563,13 @@ export function WorkspaceTools({
           </label>
           <div className="workspace-fields-row">
             <label>Effective from
-              <input type="date" value={ruleDates.effectiveFrom} onChange={(e) => setRuleDates((d) => ({ ...d, effectiveFrom: e.target.value }))} />
+              <input type="date" value={ruleDates.effectiveFrom} onChange={(e) => updateRuleDates({ effectiveFrom: e.target.value })} />
             </label>
             <label>Effective to (optional)
-              <input type="date" value={ruleDates.effectiveTo ?? ""} onChange={(e) => setRuleDates((d) => ({ ...d, effectiveTo: e.target.value }))} />
+              <input type="date" value={ruleDates.effectiveTo ?? ""} onChange={(e) => updateRuleDates({ effectiveTo: e.target.value })} />
             </label>
             <label>Review by
-              <input type="date" value={ruleDates.reviewBy} onChange={(e) => setRuleDates((d) => ({ ...d, reviewBy: e.target.value }))} />
+              <input type="date" value={ruleDates.reviewBy} onChange={(e) => updateRuleDates({ reviewBy: e.target.value })} />
             </label>
           </div>
           {rules.map((r, idx) => (
