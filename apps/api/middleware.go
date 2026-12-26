@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,11 +13,69 @@ import (
 	"time"
 )
 
-// Metrics tracks payload-free request counts (#65).
+// Metrics tracks payload-free request counts (#65, #303).
 type Metrics struct {
 	TotalRequests atomic.Int64
 	RateLimited   atomic.Int64
 	Panics        atomic.Int64
+
+	mu             sync.Mutex
+	byRoute        map[string]int64
+	packetOutcomes map[string]int64
+}
+
+func statusClass(status int) string {
+	switch {
+	case status >= 200 && status < 300:
+		return "2xx"
+	case status >= 300 && status < 400:
+		return "3xx"
+	case status >= 400 && status < 500:
+		return "4xx"
+	case status >= 500 && status < 600:
+		return "5xx"
+	default:
+		return "other"
+	}
+}
+
+// RecordRequest increments the bounded (method, route, status_class) counter.
+func (m *Metrics) RecordRequest(method, route string, status int) {
+	if m == nil {
+		return
+	}
+	if method == "" {
+		method = "UNKNOWN"
+	}
+	if route == "" {
+		route = "unknown"
+	}
+	key := method + "|" + route + "|" + statusClass(status)
+	m.mu.Lock()
+	if m.byRoute == nil {
+		m.byRoute = make(map[string]int64)
+	}
+	m.byRoute[key]++
+	m.mu.Unlock()
+}
+
+// RecordPacketOutcome increments the packet-worker outcome counter for one of
+// the four allowlisted outcomes: ok, timeout, error, not_found.
+func (m *Metrics) RecordPacketOutcome(outcome string) {
+	if m == nil {
+		return
+	}
+	switch outcome {
+	case "ok", "timeout", "error", "not_found":
+	default:
+		return
+	}
+	m.mu.Lock()
+	if m.packetOutcomes == nil {
+		m.packetOutcomes = make(map[string]int64)
+	}
+	m.packetOutcomes[outcome]++
+	m.mu.Unlock()
 }
 
 // Render returns payload-free Prometheus text exposition for /metrics.
@@ -24,7 +83,9 @@ func (m *Metrics) Render() string {
 	if m == nil {
 		m = &Metrics{}
 	}
-	return fmt.Sprintf(
+	var b strings.Builder
+	fmt.Fprintf(
+		&b,
 		"# HELP kenri_http_requests_total Total HTTP requests received.\n"+
 			"# TYPE kenri_http_requests_total counter\n"+
 			"kenri_http_requests_total %d\n"+
@@ -36,6 +97,37 @@ func (m *Metrics) Render() string {
 			"kenri_http_panics_total %d\n",
 		m.TotalRequests.Load(), m.RateLimited.Load(), m.Panics.Load(),
 	)
+
+	m.mu.Lock()
+	routeKeys := make([]string, 0, len(m.byRoute))
+	for k := range m.byRoute {
+		routeKeys = append(routeKeys, k)
+	}
+	sort.Strings(routeKeys)
+	if len(routeKeys) > 0 {
+		b.WriteString("# HELP kenri_http_requests_by_route_total HTTP requests by method, normalized route, and status class.\n")
+		b.WriteString("# TYPE kenri_http_requests_by_route_total counter\n")
+		for _, k := range routeKeys {
+			parts := strings.SplitN(k, "|", 3)
+			fmt.Fprintf(&b, "kenri_http_requests_by_route_total{method=%q,route=%q,status_class=%q} %d\n",
+				parts[0], parts[1], parts[2], m.byRoute[k])
+		}
+	}
+
+	outcomeKeys := make([]string, 0, len(m.packetOutcomes))
+	for k := range m.packetOutcomes {
+		outcomeKeys = append(outcomeKeys, k)
+	}
+	sort.Strings(outcomeKeys)
+	if len(outcomeKeys) > 0 {
+		b.WriteString("# HELP kenri_packet_worker_outcomes_total Packet-worker execution outcomes.\n")
+		b.WriteString("# TYPE kenri_packet_worker_outcomes_total counter\n")
+		for _, k := range outcomeKeys {
+			fmt.Fprintf(&b, "kenri_packet_worker_outcomes_total{outcome=%q} %d\n", k, m.packetOutcomes[k])
+		}
+	}
+	m.mu.Unlock()
+	return b.String()
 }
 
 // RateLimiter implements a simple per-IP token bucket (#63).
@@ -222,9 +314,13 @@ func clientIP(remoteAddr string) string {
 	return host
 }
 
-// LogLine formats an allowlisted structured log entry with zero request-body PII (#64).
-func LogLine(route string, status int, latency time.Duration) string {
-	return fmt.Sprintf("route=%s status=%d latency_ms=%d", route, status, latency.Milliseconds())
+// LogLine formats an allowlisted structured log entry with zero request-body PII (#64, #303).
+func LogLine(route string, status int, latency time.Duration, method ...string) string {
+	m := "UNKNOWN"
+	if len(method) > 0 && method[0] != "" {
+		m = method[0]
+	}
+	return fmt.Sprintf("route=%s status=%d latency_ms=%d method=%s", route, status, latency.Milliseconds(), m)
 }
 
 // WrapWithMiddleware applies rate limiting, metrics,
@@ -265,10 +361,6 @@ func WrapWithMiddlewareOptions(
 			}
 
 			defer func() {
-				if logWriter == nil {
-					return
-				}
-
 				status := recorder.status
 
 				// A handler that aborted before committing
@@ -277,10 +369,20 @@ func WrapWithMiddlewareOptions(
 					status = 0
 				}
 
+				route := logRoute(r)
+				if m != nil {
+					m.RecordRequest(r.Method, route, status)
+				}
+
+				if logWriter == nil {
+					return
+				}
+
 				line := LogLine(
-					logRoute(r),
+					route,
 					status,
 					time.Since(start),
+					r.Method,
 				)
 
 				if !completed {
