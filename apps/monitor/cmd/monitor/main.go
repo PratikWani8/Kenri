@@ -112,13 +112,12 @@ func run(
 		return 1
 	}
 
-	if state != nil {
-		for i := range programs {
-			if strings.TrimSpace(programs[i].SnapshotHash) != "" {
-				continue
-			}
-			if entry, ok := state.Entries[strings.TrimSpace(programs[i].Source)]; ok && entry.Digest != "" {
-				programs[i].SnapshotHash = entry.Digest
+	var baselineDigests map[string]string
+	if state != nil && len(state.Entries) > 0 {
+		baselineDigests = make(map[string]string, len(state.Entries))
+		for u, entry := range state.Entries {
+			if d := strings.TrimSpace(entry.Digest); d != "" {
+				baselineDigests[u] = d
 			}
 		}
 	}
@@ -129,13 +128,28 @@ func run(
 		now,
 		fetcher,
 		monitor.LiveProgramCheckOptions{
-			Workers:      *workers,
-			PerHostDelay: *perHostDelay,
+			Workers:         *workers,
+			PerHostDelay:    *perHostDelay,
+			BaselineDigests: baselineDigests,
 		},
 	)
 
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "encode report: %v\n", err)
+			return 1
+		}
+	} else {
+		if err := writeTextReport(stdout, stderr, report); err != nil {
+			fmt.Fprintf(stderr, "write report: %v\n", err)
+			return 1
+		}
+	}
+
 	if state != nil {
-		checkedAt := now.UTC().Format(time.RFC3339)
+		checkedAt := time.Now().UTC().Format(time.RFC3339)
 		vf, hasValidators := fetcher.(interface {
 			Validators(string) (string, string, bool)
 		})
@@ -153,10 +167,7 @@ func run(
 					CheckedAt:    checkedAt,
 				}
 				if hasValidators {
-					if etag, lastMod, ok := vf.Validators(sa.URL); ok {
-						entry.ETag = etag
-						entry.LastModified = lastMod
-					}
+					entry.ETag, entry.LastModified, _ = vf.Validators(sa.URL)
 				}
 				if f.ReviewAlert != nil && f.ReviewAlert.ReviewBy != "" {
 					entry.ReviewDue = f.ReviewAlert.ReviewBy
@@ -166,20 +177,6 @@ func run(
 		}
 		if err := state.Save(trimmedStatePath); err != nil {
 			fmt.Fprintf(stderr, "save watch state: %v\n", err)
-			return 1
-		}
-	}
-
-	if *jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "encode report: %v\n", err)
-			return 1
-		}
-	} else {
-		if err := writeTextReport(stdout, stderr, report); err != nil {
-			fmt.Fprintf(stderr, "write report: %v\n", err)
 			return 1
 		}
 	}
