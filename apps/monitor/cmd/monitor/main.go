@@ -43,7 +43,7 @@ func run(
 	jsonOut := fs.Bool("json", false, "Emit JSON report instead of text")
 	failOnAlerts := fs.Bool("fail-on-alerts", false, "Exit non-zero when stale or changed programs are flagged")
 	failOnAlert := fs.Bool("fail-on-alert", false, "Alias of --fail-on-alerts (CI watchtower mode)")
-	statePath := fs.String("state", "", "JSON state file of baseline digests for diff alerts (URL/rulepack mode)")
+	statePath := fs.String("state", "", "JSON state file of baseline digests and validators for diff alerts")
 	workers := fs.Int("workers", 4, "Bounded concurrent workers for source checks")
 	perHostDelay := fs.Duration("per-host-delay", 250*time.Millisecond, "Minimum spacing between requests to the same host")
 
@@ -81,6 +81,23 @@ func run(
 		fetcher = monitor.NewFetcher(hosts)
 	}
 
+	var state *monitor.WatchState
+	trimmedStatePath := strings.TrimSpace(*statePath)
+	if *live && trimmedStatePath != "" {
+		state, err = monitor.LoadWatchState(trimmedStatePath)
+		if err != nil {
+			fmt.Fprintf(stderr, "load watch state: %v\n", err)
+			return 1
+		}
+		if seeder, ok := fetcher.(interface {
+			SeedValidators(string, string, string, string)
+		}); ok {
+			for u, entry := range state.Entries {
+				seeder.SeedValidators(u, entry.ETag, entry.LastModified, entry.Digest)
+			}
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -95,6 +112,17 @@ func run(
 		return 1
 	}
 
+	if state != nil {
+		for i := range programs {
+			if strings.TrimSpace(programs[i].SnapshotHash) != "" {
+				continue
+			}
+			if entry, ok := state.Entries[strings.TrimSpace(programs[i].Source)]; ok && entry.Digest != "" {
+				programs[i].SnapshotHash = entry.Digest
+			}
+		}
+	}
+
 	report := monitor.CheckLiveProgramsWithOptions(
 		ctx,
 		programs,
@@ -105,6 +133,42 @@ func run(
 			PerHostDelay: *perHostDelay,
 		},
 	)
+
+	if state != nil {
+		checkedAt := now.UTC().Format(time.RFC3339)
+		vf, hasValidators := fetcher.(interface {
+			Validators(string) (string, string, bool)
+		})
+		for _, f := range report.Findings {
+			for _, sa := range f.SourceAlerts {
+				if sa.CurrentDigest == "" {
+					continue
+				}
+				prev := state.Entries[sa.URL]
+				entry := monitor.WatchEntry{
+					Digest:       sa.CurrentDigest,
+					ETag:         prev.ETag,
+					LastModified: prev.LastModified,
+					ReviewDue:    prev.ReviewDue,
+					CheckedAt:    checkedAt,
+				}
+				if hasValidators {
+					if etag, lastMod, ok := vf.Validators(sa.URL); ok {
+						entry.ETag = etag
+						entry.LastModified = lastMod
+					}
+				}
+				if f.ReviewAlert != nil && f.ReviewAlert.ReviewBy != "" {
+					entry.ReviewDue = f.ReviewAlert.ReviewBy
+				}
+				state.Entries[sa.URL] = entry
+			}
+		}
+		if err := state.Save(trimmedStatePath); err != nil {
+			fmt.Fprintf(stderr, "save watch state: %v\n", err)
+			return 1
+		}
+	}
 
 	if *jsonOut {
 		enc := json.NewEncoder(stdout)
