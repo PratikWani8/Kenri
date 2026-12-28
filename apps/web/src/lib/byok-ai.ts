@@ -1,4 +1,24 @@
+import { ensureWasmEngine, getLastWasmLoadResult, type WasmDecision } from "./wasm-engine.ts";
+
 export type AiProvider = "gemini" | "openai" | "anthropic";
+
+export const SUPPORTED_RULE_KINDS = ["require", "exclude", "verify"] as const;
+export type SupportedRuleKind = (typeof SUPPORTED_RULE_KINDS)[number];
+
+export interface RulepackValidationIssue {
+  source: "schema" | "wasm";
+  code: string;
+  message: string;
+  path?: string;
+}
+
+export interface RulepackValidationResult {
+  valid: boolean;
+  errors: RulepackValidationIssue[];
+  warnings: RulepackValidationIssue[];
+  wasmValidated: boolean;
+  outcome?: WasmDecision["outcome"];
+}
 
 export interface BulkSchemeRow {
   slug?: string;
@@ -11,6 +31,7 @@ export interface BulkSchemeRow {
   evidence: string;
   questions_spec?: Record<string, { label: string; hint?: string; min?: number; max?: number }>;
   rulepack_spec?: Record<string, unknown>;
+  rulepack_validation?: RulepackValidationResult;
 }
 
 const PROVIDER_HOSTS: Record<AiProvider, string> = {
@@ -66,6 +87,364 @@ function validateQuestionsSpec(
     return { error: `${prefix}questions_spec exceeds 16 KiB.` };
   }
   return { value: spec as BulkSchemeRow["questions_spec"] };
+}
+
+const VALID_RULE_KIND_SET = new Set<string>(SUPPORTED_RULE_KINDS);
+const VALID_WASM_OUTCOMES = new Set<string>(["eligible", "ineligible", "needs_info", "not_in_force"]);
+
+export class RulepackValidationError extends Error {
+  readonly result: RulepackValidationResult;
+
+  constructor(result: RulepackValidationResult) {
+    const summary = result.errors
+      .map((issue) => {
+        const tag = issue.source === "wasm" ? "WASM" : "Schema";
+        const loc = issue.path ? ` (${issue.path})` : "";
+        return `[${tag}]${loc}: ${issue.message}`;
+      })
+      .join(" ");
+    super(`Generated rulepack failed validation. ${summary}`);
+    this.name = "RulepackValidationError";
+    this.result = result;
+  }
+}
+
+function validateWhenExpression(when: unknown, path: string): RulepackValidationIssue | null {
+  if (typeof when !== "string") {
+    return {
+      source: "schema",
+      code: "invalid_when_type",
+      path,
+      message: `${path} must be a non-empty expression string.`,
+    };
+  }
+  const trimmed = when.trim();
+  if (!trimmed) {
+    return {
+      source: "schema",
+      code: "empty_when",
+      path,
+      message: `${path} must not be empty.`,
+    };
+  }
+  if (trimmed.length > 500) {
+    return {
+      source: "schema",
+      code: "when_too_long",
+      path,
+      message: `${path} exceeds 500 characters.`,
+    };
+  }
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth < 0) {
+        return {
+          source: "schema",
+          code: "unbalanced_when_parens",
+          path,
+          message: `${path} has an unmatched closing parenthesis.`,
+        };
+      }
+    }
+  }
+  if (quote) {
+    return {
+      source: "schema",
+      code: "unterminated_when_string",
+      path,
+      message: `${path} has an unterminated string literal.`,
+    };
+  }
+  if (depth !== 0) {
+    return {
+      source: "schema",
+      code: "unbalanced_when_parens",
+      path,
+      message: `${path} has unclosed parentheses.`,
+    };
+  }
+  return null;
+}
+
+export function validateRulepackSchema(
+  raw: unknown,
+  prefix = "",
+): { errors: RulepackValidationIssue[]; warnings: RulepackValidationIssue[] } {
+  const errors: RulepackValidationIssue[] = [];
+  const warnings: RulepackValidationIssue[] = [];
+
+  if (raw === undefined || raw === null) {
+    return { errors, warnings };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    errors.push({
+      source: "schema",
+      code: "invalid_root",
+      path: `${prefix}rulepack_spec`,
+      message: `${prefix}rulepack_spec must be a JSON object.`,
+    });
+    return { errors, warnings };
+  }
+
+  const spec = raw as Record<string, unknown>;
+  if (utf8ByteLength(JSON.stringify(spec)) > 65536) {
+    errors.push({
+      source: "schema",
+      code: "oversized_rulepack",
+      path: `${prefix}rulepack_spec`,
+      message: `${prefix}rulepack_spec exceeds 64 KiB.`,
+    });
+    return { errors, warnings };
+  }
+
+  if (typeof spec.id !== "string" || spec.id.trim().length < 1 || spec.id.trim().length > 120) {
+    errors.push({
+      source: "schema",
+      code: "invalid_id",
+      path: `${prefix}rulepack_spec.id`,
+      message: `${prefix}rulepack_spec.id must be a non-empty string of at most 120 characters.`,
+    });
+  }
+
+  if (spec.version !== undefined && (typeof spec.version !== "string" || !spec.version.trim())) {
+    errors.push({
+      source: "schema",
+      code: "invalid_version",
+      path: `${prefix}rulepack_spec.version`,
+      message: `${prefix}rulepack_spec.version must be a non-empty string.`,
+    });
+  } else if (spec.version === undefined) {
+    warnings.push({
+      source: "schema",
+      code: "missing_version",
+      path: `${prefix}rulepack_spec.version`,
+      message: `${prefix}rulepack_spec.version is missing; consider specifying a semantic version (e.g. "0.1.0").`,
+    });
+  }
+
+  if (spec.inputs !== undefined) {
+    if (!Array.isArray(spec.inputs)) {
+      errors.push({
+        source: "schema",
+        code: "invalid_inputs",
+        path: `${prefix}rulepack_spec.inputs`,
+        message: `${prefix}rulepack_spec.inputs must be an array.`,
+      });
+    } else {
+      spec.inputs.forEach((input, idx) => {
+        const inputPath = `${prefix}rulepack_spec.inputs[${idx}]`;
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+          errors.push({
+            source: "schema",
+            code: "invalid_input_entry",
+            path: inputPath,
+            message: `${inputPath} must be an object.`,
+          });
+          return;
+        }
+        const entry = input as Record<string, unknown>;
+        if (typeof entry.id !== "string" || !entry.id.trim()) {
+          errors.push({
+            source: "schema",
+            code: "missing_input_id",
+            path: `${inputPath}.id`,
+            message: `${inputPath}.id must be a non-empty string.`,
+          });
+        }
+        if (typeof entry.type !== "string" || !entry.type.trim()) {
+          errors.push({
+            source: "schema",
+            code: "missing_input_type",
+            path: `${inputPath}.type`,
+            message: `${inputPath}.type must be a non-empty string.`,
+          });
+        }
+      });
+    }
+  }
+
+  if (!Array.isArray(spec.criteria)) {
+    errors.push({
+      source: "schema",
+      code: "invalid_criteria",
+      path: `${prefix}rulepack_spec.criteria`,
+      message: `${prefix}rulepack_spec.criteria must be an array.`,
+    });
+  } else if (spec.criteria.length === 0) {
+    errors.push({
+      source: "schema",
+      code: "empty_criteria",
+      path: `${prefix}rulepack_spec.criteria`,
+      message: `${prefix}rulepack_spec.criteria must contain at least one rule.`,
+    });
+  } else {
+    const seenIds = new Set<string>();
+    spec.criteria.forEach((criterion, idx) => {
+      const rulePath = `${prefix}rulepack_spec.criteria[${idx}]`;
+      if (!criterion || typeof criterion !== "object" || Array.isArray(criterion)) {
+        errors.push({
+          source: "schema",
+          code: "invalid_rule_entry",
+          path: rulePath,
+          message: `${rulePath} must be an object.`,
+        });
+        return;
+      }
+      const rule = criterion as Record<string, unknown>;
+      if (typeof rule.id !== "string" || !rule.id.trim()) {
+        errors.push({
+          source: "schema",
+          code: "missing_rule_id",
+          path: `${rulePath}.id`,
+          message: `${rulePath}.id must be a non-empty string.`,
+        });
+      } else {
+        const trimmedId = rule.id.trim();
+        if (seenIds.has(trimmedId)) {
+          errors.push({
+            source: "schema",
+            code: "duplicate_rule_id",
+            path: `${rulePath}.id`,
+            message: `${rulePath}.id "${trimmedId}" is duplicated.`,
+          });
+        }
+        seenIds.add(trimmedId);
+      }
+
+      if (typeof rule.kind !== "string" || !VALID_RULE_KIND_SET.has(rule.kind)) {
+        errors.push({
+          source: "schema",
+          code: "unsupported_rule_kind",
+          path: `${rulePath}.kind`,
+          message: `${rulePath}.kind must be one of: ${SUPPORTED_RULE_KINDS.join(", ")}.`,
+        });
+      }
+
+      const whenIssue = validateWhenExpression(rule.when, `${rulePath}.when`);
+      if (whenIssue) {
+        errors.push(whenIssue);
+      }
+
+      if (rule.description !== undefined && typeof rule.description !== "string") {
+        errors.push({
+          source: "schema",
+          code: "invalid_rule_description",
+          path: `${rulePath}.description`,
+          message: `${rulePath}.description must be a string.`,
+        });
+      }
+    });
+  }
+
+  return { errors, warnings };
+}
+
+export async function validateRulepackWithWasm(
+  rulepack: unknown,
+  options?: { asOf?: string; ensureEngine?: () => Promise<boolean> },
+): Promise<RulepackValidationResult> {
+  const schema = validateRulepackSchema(rulepack);
+  const errors = [...schema.errors];
+  const warnings = [...schema.warnings];
+
+  if (errors.length > 0) {
+    return { valid: false, errors, warnings, wasmValidated: false };
+  }
+
+  const ensureFn = options?.ensureEngine ?? ensureWasmEngine;
+  const ready = await ensureFn();
+  if (!ready || typeof window === "undefined" || typeof window.kenriEvaluate !== "function") {
+    const loadResult = getLastWasmLoadResult();
+    if (typeof window === "undefined") {
+      warnings.push({
+        source: "wasm",
+        code: "wasm_unavailable_ssr",
+        message: "Go WASM dry-run validation skipped because no browser runtime is available.",
+      });
+      return { valid: true, errors, warnings, wasmValidated: false };
+    }
+    const reason = loadResult?.reason ? ` (${loadResult.reason})` : "";
+    const detail = loadResult?.detail ? `: ${loadResult.detail}` : ".";
+    errors.push({
+      source: "wasm",
+      code: "wasm_load_failed",
+      message: `Go WASM engine could not be initialized${reason}${detail}`,
+    });
+    return { valid: false, errors, warnings, wasmValidated: false };
+  }
+
+  const asOf = options?.asOf ?? new Date().toISOString().slice(0, 10);
+  let rawOutput: string;
+  try {
+    rawOutput = window.kenriEvaluate(JSON.stringify(rulepack), JSON.stringify({}), asOf);
+  } catch (err) {
+    errors.push({
+      source: "wasm",
+      code: "wasm_eval_exception",
+      message: err instanceof Error ? err.message : "WASM evaluation threw an unexpected error.",
+    });
+    return { valid: false, errors, warnings, wasmValidated: true };
+  }
+
+  let parsed: (Partial<WasmDecision> & { error?: unknown }) | null = null;
+  try {
+    parsed = JSON.parse(rawOutput) as Partial<WasmDecision> & { error?: unknown };
+  } catch {
+    errors.push({
+      source: "wasm",
+      code: "wasm_invalid_json",
+      message: "WASM evaluator returned malformed JSON.",
+    });
+    return { valid: false, errors, warnings, wasmValidated: true };
+  }
+
+  if (parsed && typeof parsed.error === "string" && parsed.error.trim()) {
+    errors.push({
+      source: "wasm",
+      code: "wasm_compilation_or_eval_error",
+      message: parsed.error.trim(),
+    });
+    return { valid: false, errors, warnings, wasmValidated: true };
+  }
+
+  if (
+    !parsed ||
+    typeof parsed.outcome !== "string" ||
+    !VALID_WASM_OUTCOMES.has(parsed.outcome) ||
+    !Array.isArray(parsed.missing_inputs) ||
+    !Array.isArray(parsed.criteria)
+  ) {
+    errors.push({
+      source: "wasm",
+      code: "wasm_unexpected_shape",
+      message: "WASM evaluator returned an unexpected decision shape.",
+    });
+    return { valid: false, errors, warnings, wasmValidated: true };
+  }
+
+  return {
+    valid: true,
+    errors,
+    warnings,
+    wasmValidated: true,
+    outcome: parsed.outcome as WasmDecision["outcome"],
+  };
 }
 
 function validateRulepackSpec(
@@ -196,6 +575,14 @@ export async function draftSchemeWithAI({
   const rulepackCheck = validateRulepackSpec(parsed.rulepack_spec);
   if (rulepackCheck.error) throw new Error(rulepackCheck.error);
 
+  let rulepackValidation: RulepackValidationResult | undefined;
+  if (rulepackCheck.value !== undefined) {
+    rulepackValidation = await validateRulepackWithWasm(rulepackCheck.value);
+    if (!rulepackValidation.valid) {
+      throw new RulepackValidationError(rulepackValidation);
+    }
+  }
+
   const trimmedSlug = typeof parsed.slug === "string" ? parsed.slug.trim() : undefined;
   const validatedSlug = trimmedSlug !== undefined && isValidSlug(trimmedSlug) ? trimmedSlug : undefined;
 
@@ -210,6 +597,7 @@ export async function draftSchemeWithAI({
     evidence: String(parsed.evidence ?? `Official source: ${sourceUrl.trim()}`).slice(0, 3000),
     questions_spec: questionsCheck.value,
     rulepack_spec: rulepackCheck.value,
+    rulepack_validation: rulepackValidation,
   };
 }
 
