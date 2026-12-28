@@ -209,7 +209,11 @@ test("draftSchemeWithAI sends Gemini key in x-goog-api-key header, not query str
                     authority: "GOV.UK",
                     description: "Monthly support payment for eligible low-income households.",
                     questions_spec: { age: { label: "Age", min: 18 } },
-                    rulepack_spec: { id: "example-v1", criteria: [{ id: "c1" }] },
+                    rulepack_spec: {
+                      id: "example-v1",
+                      version: "0.1.0",
+                      criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+                    },
                   }),
                 },
               ],
@@ -231,7 +235,11 @@ test("draftSchemeWithAI sends Gemini key in x-goog-api-key header, not query str
     assert.equal(new URL(capturedUrl).searchParams.get("key"), null);
     assert.equal(capturedHeaders["x-goog-api-key"], "secret-gemini-key");
     assert.deepEqual(result.questions_spec, { age: { label: "Age", min: 18 } });
-    assert.deepEqual(result.rulepack_spec, { id: "example-v1", criteria: [{ id: "c1" }] });
+    assert.deepEqual(result.rulepack_spec, {
+      id: "example-v1",
+      version: "0.1.0",
+      criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -380,4 +388,228 @@ test("validateOfficialHttpsUrl and strict extractMetadataFromText support multi-
     { strictHttps: true },
   );
   assert.equal(emptyDescFallback.description, "Monthly support for qualifying residents.");
+});
+
+import {
+  RulepackValidationError,
+  validateRulepackSchema,
+  validateRulepackWithWasm,
+} from "../src/lib/byok-ai.ts";
+
+function makeGeminiResponse(payload) {
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+test("validateRulepackSchema validates required fields, supported kinds, and when expressions", () => {
+  const valid = validateRulepackSchema({
+    id: "housing-aid",
+    version: "0.1.0",
+    inputs: [{ id: "age", type: "int" }],
+    criteria: [
+      { id: "c1", kind: "require", when: "age >= 18" },
+      { id: "c2", kind: "exclude", when: "is_student == true" },
+      { id: "c3", kind: "verify", when: "(income <= 25000)" },
+    ],
+  });
+  assert.equal(valid.errors.length, 0);
+  assert.equal(valid.warnings.length, 0);
+
+  const missingVersion = validateRulepackSchema({
+    id: "housing-aid",
+    criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+  });
+  assert.equal(missingVersion.errors.length, 0);
+  assert.equal(missingVersion.warnings.length, 1);
+  assert.equal(missingVersion.warnings[0].code, "missing_version");
+
+  const emptyCriteria = validateRulepackSchema({ id: "housing-aid", criteria: [] });
+  assert.ok(emptyCriteria.errors.some((e) => e.code === "empty_criteria"));
+
+  const badKind = validateRulepackSchema({
+    id: "housing-aid",
+    criteria: [{ id: "c1", kind: "allow", when: "age >= 18" }],
+  });
+  assert.ok(badKind.errors.some((e) => e.code === "unsupported_rule_kind"));
+
+  const badWhenCases = [
+    "",
+    42,
+    "age >= (18",
+    "age >= 18)",
+    'status == "open',
+  ];
+  for (const when of badWhenCases) {
+    const res = validateRulepackSchema({
+      id: "housing-aid",
+      criteria: [{ id: "c1", kind: "require", when }],
+    });
+    assert.ok(res.errors.length > 0, `Expected error for when=${JSON.stringify(when)}`);
+    assert.equal(res.errors[0].source, "schema");
+  }
+});
+
+test("validateRulepackWithWasm detects compilation, evaluation, and shape errors", async () => {
+  const originalWindow = globalThis.window;
+  const spec = {
+    id: "test-scheme",
+    version: "0.1.0",
+    criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+  };
+
+  try {
+    globalThis.window = {
+      kenriEvaluate: () => JSON.stringify({
+        scheme_id: "test-scheme",
+        version: "0.1.0",
+        status: "draft",
+        as_of: "2026-01-01",
+        outcome: "needs_info",
+        missing_inputs: ["age"],
+        criteria: [{ id: "c1", kind: "require", result: 2 }],
+        assurance: "self",
+        rulepack_digest: "abc",
+        decision_digest: "def",
+      }),
+    };
+    const ok = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
+    assert.equal(ok.valid, true);
+    assert.equal(ok.wasmValidated, true);
+    assert.equal(ok.outcome, "needs_info");
+
+    globalThis.window = {
+      kenriEvaluate: () => JSON.stringify({ error: "compile error: unexpected token" }),
+    };
+    const compileFail = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
+    assert.equal(compileFail.valid, false);
+    assert.equal(compileFail.errors[0].source, "wasm");
+    assert.match(compileFail.errors[0].message, /compile error/i);
+
+    globalThis.window = {
+      kenriEvaluate: () => { throw new Error("wasm trap"); },
+    };
+    const trap = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
+    assert.equal(trap.valid, false);
+    assert.equal(trap.errors[0].source, "wasm");
+    assert.match(trap.errors[0].message, /wasm trap/i);
+
+    globalThis.window = {
+      kenriEvaluate: () => "not-json",
+    };
+    const badJson = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
+    assert.equal(badJson.valid, false);
+    assert.equal(badJson.errors[0].code, "wasm_invalid_json");
+
+    globalThis.window = {
+      kenriEvaluate: () => JSON.stringify({ outcome: "eligible" }),
+    };
+    const badShape = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
+    assert.equal(badShape.valid, false);
+    assert.equal(badShape.errors[0].code, "wasm_unexpected_shape");
+  } finally {
+    if (originalWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = originalWindow;
+    }
+  }
+});
+
+test("draftSchemeWithAI rejects invalid rulepacks before returning a draft", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+
+  try {
+    // 1. Invalid JSON response
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: "not json" }] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    await assert.rejects(
+      () => draftSchemeWithAI({ provider: "gemini", apiKey: "k", sourceUrl: "https://example.gov/s", sourceNotes: "notes" }),
+      /did not contain valid JSON/i,
+    );
+
+    // 2. Schema error: unsupported kind
+    globalThis.fetch = async () =>
+      makeGeminiResponse({
+        title: "Bad Kind Scheme",
+        description: "A description that is long enough for validation.",
+        rulepack_spec: {
+          id: "bad-kind",
+          version: "0.1.0",
+          criteria: [{ id: "c1", kind: "maybe", when: "age >= 18" }],
+        },
+      });
+    await assert.rejects(
+      () => draftSchemeWithAI({ provider: "gemini", apiKey: "k", sourceUrl: "https://example.gov/s", sourceNotes: "notes" }),
+      (err) => err instanceof RulepackValidationError && err.result.errors[0].source === "schema",
+    );
+
+    // 3. WASM error: engine rejects valid schema
+    globalThis.window = {
+      kenriEvaluate: () => JSON.stringify({ error: "unknown identifier: foo" }),
+    };
+    globalThis.fetch = async () =>
+      makeGeminiResponse({
+        title: "WASM Fail Scheme",
+        description: "A description that is long enough for validation.",
+        rulepack_spec: {
+          id: "wasm-fail",
+          version: "0.1.0",
+          criteria: [{ id: "c1", kind: "require", when: "foo == true" }],
+        },
+      });
+    await assert.rejects(
+      () => draftSchemeWithAI({ provider: "gemini", apiKey: "k", sourceUrl: "https://example.gov/s", sourceNotes: "notes" }),
+      (err) => err instanceof RulepackValidationError && err.result.errors[0].source === "wasm",
+    );
+
+    // 4. Valid draft passes WASM dry-run and attaches rulepack_validation
+    globalThis.window = {
+      kenriEvaluate: () => JSON.stringify({
+        scheme_id: "good-scheme",
+        version: "0.1.0",
+        status: "draft",
+        as_of: "2026-01-01",
+        outcome: "needs_info",
+        missing_inputs: ["age"],
+        criteria: [{ id: "c1", kind: "require", result: 2 }],
+        assurance: "self",
+        rulepack_digest: "abc",
+        decision_digest: "def",
+      }),
+    };
+    globalThis.fetch = async () =>
+      makeGeminiResponse({
+        title: "Good Scheme",
+        description: "A description that is long enough for validation.",
+        rulepack_spec: {
+          id: "good-scheme",
+          version: "0.1.0",
+          criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+        },
+      });
+    const draft = await draftSchemeWithAI({
+      provider: "gemini",
+      apiKey: "k",
+      sourceUrl: "https://example.gov/s",
+      sourceNotes: "notes",
+    });
+    assert.equal(draft.rulepack_validation?.valid, true);
+    assert.equal(draft.rulepack_validation?.wasmValidated, true);
+    assert.equal(draft.rulepack_validation?.outcome, "needs_info");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = originalWindow;
+    }
+  }
 });
