@@ -187,6 +187,16 @@ func CheckLiveProgram(
 	now time.Time,
 	fetcher DigestFetcher,
 ) ProgramFinding {
+	return checkLiveProgramWithBaselines(ctx, program, now, fetcher, nil)
+}
+
+func checkLiveProgramWithBaselines(
+	ctx context.Context,
+	program LiveProgram,
+	now time.Time,
+	fetcher DigestFetcher,
+	baselineDigests map[string]string,
+) ProgramFinding {
 	meta, metaErr := program.parseRulepackMeta()
 	schemeID := strings.TrimSpace(program.ID)
 	for _, candidate := range []string{meta.ID, program.Slug, program.ID} {
@@ -225,7 +235,11 @@ func CheckLiveProgram(
 	}
 
 	for _, src := range resolveSourcesWithMeta(program.Source, program.SnapshotHash, meta) {
-		alert, err := CheckSourceDiff(ctx, fetcher, src.URL, src.SnapshotSHA256)
+		baseline := src.SnapshotSHA256
+		if baseline == "" && baselineDigests != nil {
+			baseline = strings.TrimSpace(baselineDigests[src.URL])
+		}
+		alert, err := CheckSourceDiff(ctx, fetcher, src.URL, baseline)
 		if err != nil {
 			finding.SourceErrors = append(finding.SourceErrors, fmt.Sprintf("%s: %v", src.URL, err))
 			continue
@@ -240,8 +254,9 @@ func CheckLiveProgram(
 // politeness delay used when fetching upstream source digests for live
 // programs.
 type LiveProgramCheckOptions struct {
-	Workers      int
-	PerHostDelay time.Duration
+	Workers         int
+	PerHostDelay    time.Duration
+	BaselineDigests map[string]string
 }
 
 const (
@@ -385,7 +400,7 @@ func CheckLiveProgramsWithOptions(
 	}
 
 	for _, p := range programs {
-		finding := CheckLiveProgram(ctx, p, now, effectiveFetcher)
+		finding := checkLiveProgramWithBaselines(ctx, p, now, effectiveFetcher, opts.BaselineDigests)
 		report.Findings = append(report.Findings, finding)
 
 		if finding.Flagged() {
