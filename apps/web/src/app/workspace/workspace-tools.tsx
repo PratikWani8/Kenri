@@ -6,8 +6,10 @@ import {
   draftSchemeWithAI,
   extractMetadataFromText,
   parseBulkInput,
+  RulepackValidationError,
   type AiProvider,
   type BulkSchemeRow,
+  type RulepackValidationResult,
 } from "../../lib/byok-ai";
 import { triggerBlobDownload } from "../../lib/download";
 import { loadWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
@@ -117,6 +119,7 @@ export function WorkspaceTools({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [aiValidation, setAiValidation] = useState<RulepackValidationResult | null>(null);
 
   function updateRules(next: CriteriaRule[]) {
     testSeqRef.current += 1;
@@ -178,12 +181,23 @@ export function WorkspaceTools({
   }
 
   async function runAiDraft() {
-    setBusy(true); setError(""); setStatus("");
+    setBusy(true); setError(""); setStatus(""); setAiValidation(null);
     try {
       const draft = await draftSchemeWithAI({ provider, apiKey, sourceUrl, sourceNotes });
+      if (draft.rulepack_validation) {
+        setAiValidation(draft.rulepack_validation);
+      }
       onApplyDraft(draft);
-      setStatus("AI draft loaded into the proposal editor below.");
+      if (draft.rulepack_validation?.wasmValidated) {
+        const outcome = draft.rulepack_validation.outcome ? ` (WASM dry-run: ${draft.rulepack_validation.outcome})` : "";
+        setStatus(`AI draft validated and loaded into the proposal editor below${outcome}.`);
+      } else {
+        setStatus("AI draft loaded into the proposal editor below.");
+      }
     } catch (err) {
+      if (err instanceof RulepackValidationError) {
+        setAiValidation(err.result);
+      }
       setError(err instanceof Error ? err.message : "AI drafting failed.");
     } finally {
       setBusy(false);
@@ -537,6 +551,38 @@ export function WorkspaceTools({
 
       {status && <p className="checker-message" role="status" aria-live="polite" aria-atomic="true">{status}</p>}
       {error && <p className="checker-message" role="alert" aria-atomic="true">{error}</p>}
+      {aiValidation && (
+        <div className="checker-message" role={aiValidation.valid ? "status" : "alert"} aria-live="polite" aria-atomic="true">
+          <p>
+            <strong>Rulepack validation:</strong>{" "}
+            {aiValidation.valid
+              ? aiValidation.wasmValidated
+                ? `Passed schema and Go WASM dry-run${aiValidation.outcome ? ` (${aiValidation.outcome})` : ""}.`
+                : "Passed schema validation (WASM dry-run skipped)."
+              : "Failed — draft was not attached to the editor."}
+          </p>
+          {aiValidation.errors.length > 0 && (
+            <ul>
+              {aiValidation.errors.map((issue, idx) => (
+                <li key={`err-${idx}`}>
+                  <strong>{issue.source === "wasm" ? "WASM error" : "Schema error"}</strong>
+                  {issue.path ? ` (${issue.path})` : ""}: {issue.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          {aiValidation.warnings.length > 0 && (
+            <ul>
+              {aiValidation.warnings.map((issue, idx) => (
+                <li key={`warn-${idx}`}>
+                  <strong>{issue.source === "wasm" ? "WASM warning" : "Schema warning"}</strong>
+                  {issue.path ? ` (${issue.path})` : ""}: {issue.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   );
 }
