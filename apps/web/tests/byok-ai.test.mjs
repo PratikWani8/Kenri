@@ -451,6 +451,31 @@ test("validateRulepackSchema validates required fields, supported kinds, and whe
     assert.ok(res.errors.length > 0, `Expected error for when=${JSON.stringify(when)}`);
     assert.equal(res.errors[0].source, "schema");
   }
+
+  // Go tokenizer closes strings at the next matching quote (backslash is literal).
+  const literalBackslash = validateRulepackSchema({
+    id: "win-path",
+    version: "0.1.0",
+    criteria: [{ id: "c1", kind: "require", when: '"C:\\" == "C:\\"' }],
+  });
+  assert.equal(literalBackslash.errors.length, 0);
+
+  // verify criteria may omit when.
+  const verifyNoWhen = validateRulepackSchema({
+    id: "verify-only",
+    version: "0.1.0",
+    criteria: [{ id: "v1", kind: "verify" }],
+  });
+  assert.equal(verifyNoWhen.errors.length, 0);
+
+  // Unsupported input types are rejected by schema validation.
+  const badInputType = validateRulepackSchema({
+    id: "bad-input",
+    version: "0.1.0",
+    inputs: [{ id: "age", type: "integer" }],
+    criteria: [{ id: "c1", kind: "require", when: "age >= 18" }],
+  });
+  assert.ok(badInputType.errors.some((e) => e.code === "unsupported_input_type"));
 });
 
 test("validateRulepackWithWasm detects compilation, evaluation, and shape errors", async () => {
@@ -510,6 +535,25 @@ test("validateRulepackWithWasm detects compilation, evaluation, and shape errors
     const badShape = await validateRulepackWithWasm(spec, { ensureEngine: async () => true });
     assert.equal(badShape.valid, false);
     assert.equal(badShape.errors[0].code, "wasm_unexpected_shape");
+
+    // Future-dated effective.from should be evaluated at effective.from so criteria are checked.
+    let capturedAsOf = "";
+    globalThis.window = {
+      kenriEvaluate: (_rp, _ans, asOf) => {
+        capturedAsOf = asOf;
+        return JSON.stringify({ error: "criterion expression must evaluate to bool" });
+      },
+    };
+    const futureSpec = {
+      id: "future-scheme",
+      version: "0.1.0",
+      effective: { from: "2090-01-01" },
+      criteria: [{ id: "c1", kind: "require", when: "42" }],
+    };
+    const futureFail = await validateRulepackWithWasm(futureSpec, { ensureEngine: async () => true });
+    assert.equal(capturedAsOf, "2090-01-01");
+    assert.equal(futureFail.valid, false);
+    assert.equal(futureFail.errors[0].source, "wasm");
   } finally {
     if (originalWindow === undefined) {
       delete globalThis.window;
