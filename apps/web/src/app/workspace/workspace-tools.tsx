@@ -156,6 +156,7 @@ export function WorkspaceTools({
     );
     testSeqRef.current += 1;
     setDryRunResult(null);
+    setAiValidation(null);
     setSampleAnswers({});
     setRuleSlug(hydrated.slug);
     setRuleDates(hydrated.dates);
@@ -205,7 +206,7 @@ export function WorkspaceTools({
   }
 
   function runUrlExtract() {
-    setError(""); setStatus("");
+    setError(""); setStatus(""); setAiValidation(null);
     try {
       const extracted = extractMetadataFromText(sourceUrl, sourceNotes, { strictHttps: true });
       onApplyDraft(extracted);
@@ -250,7 +251,7 @@ export function WorkspaceTools({
   }
 
   function applyRulesToEditor() {
-    setError(""); setStatus("");
+    setError(""); setStatus(""); setAiValidation(null);
     const normalized = rules.map((r) => r.id.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_")).filter(Boolean);
     const unique = new Set(normalized);
     if (unique.size !== normalized.length) {
