@@ -90,6 +90,8 @@ function validateQuestionsSpec(
 }
 
 const VALID_RULE_KIND_SET = new Set<string>(SUPPORTED_RULE_KINDS);
+const SUPPORTED_INPUT_TYPES = ["bool", "int", "decimal", "money", "date", "enum", "string"] as const;
+const VALID_INPUT_TYPE_SET = new Set<string>(SUPPORTED_INPUT_TYPES);
 const VALID_WASM_OUTCOMES = new Set<string>(["eligible", "ineligible", "needs_info", "not_in_force"]);
 
 export class RulepackValidationError extends Error {
@@ -140,9 +142,7 @@ function validateWhenExpression(when: unknown, path: string): RulepackValidation
   for (let i = 0; i < trimmed.length; i += 1) {
     const ch = trimmed[i];
     if (quote) {
-      if (ch === "\\" && i + 1 < trimmed.length) {
-        i += 1;
-      } else if (ch === quote) {
+      if (ch === quote) {
         quote = null;
       }
       continue;
@@ -267,12 +267,12 @@ export function validateRulepackSchema(
             message: `${inputPath}.id must be a non-empty string.`,
           });
         }
-        if (typeof entry.type !== "string" || !entry.type.trim()) {
+        if (typeof entry.type !== "string" || !VALID_INPUT_TYPE_SET.has(entry.type)) {
           errors.push({
             source: "schema",
-            code: "missing_input_type",
+            code: "unsupported_input_type",
             path: `${inputPath}.type`,
-            message: `${inputPath}.type must be a non-empty string.`,
+            message: `${inputPath}.type must be one of: ${SUPPORTED_INPUT_TYPES.join(", ")}.`,
           });
         }
       });
@@ -336,9 +336,18 @@ export function validateRulepackSchema(
         });
       }
 
-      const whenIssue = validateWhenExpression(rule.when, `${rulePath}.when`);
-      if (whenIssue) {
-        errors.push(whenIssue);
+      if (rule.kind === "verify") {
+        if (rule.when !== undefined && rule.when !== null) {
+          const whenIssue = validateWhenExpression(rule.when, `${rulePath}.when`);
+          if (whenIssue) {
+            errors.push(whenIssue);
+          }
+        }
+      } else {
+        const whenIssue = validateWhenExpression(rule.when, `${rulePath}.when`);
+        if (whenIssue) {
+          errors.push(whenIssue);
+        }
       }
 
       if (rule.description !== undefined && typeof rule.description !== "string") {
@@ -389,7 +398,20 @@ export async function validateRulepackWithWasm(
     return { valid: false, errors, warnings, wasmValidated: false };
   }
 
-  const asOf = options?.asOf ?? new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  let asOf = options?.asOf ?? today;
+  if (!options?.asOf && rulepack && typeof rulepack === "object" && !Array.isArray(rulepack)) {
+    const eff = (rulepack as Record<string, unknown>).effective;
+    if (eff && typeof eff === "object" && !Array.isArray(eff)) {
+      const from = (eff as Record<string, unknown>).from;
+      const to = (eff as Record<string, unknown>).to;
+      if (typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && asOf < from) {
+        asOf = from;
+      } else if (typeof to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(to) && asOf > to) {
+        asOf = to;
+      }
+    }
+  }
   let rawOutput: string;
   try {
     rawOutput = window.kenriEvaluate(JSON.stringify(rulepack), JSON.stringify({}), asOf);
