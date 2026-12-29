@@ -178,6 +178,39 @@ func runWithContext(
 		}
 	}
 
+	if state != nil {
+		checkedAt := time.Now().UTC().Format(time.RFC3339)
+		vf, hasValidators := fetcher.(interface {
+			Validators(string) (string, string, bool)
+		})
+		for _, f := range report.Findings {
+			for _, sa := range f.SourceAlerts {
+				if sa.CurrentDigest == "" {
+					continue
+				}
+				prev := state.Entries[sa.URL]
+				entry := monitor.WatchEntry{
+					Digest:       sa.CurrentDigest,
+					ETag:         prev.ETag,
+					LastModified: prev.LastModified,
+					ReviewDue:    prev.ReviewDue,
+					CheckedAt:    checkedAt,
+				}
+				if hasValidators {
+					entry.ETag, entry.LastModified, _ = vf.Validators(sa.URL)
+				}
+				if f.ReviewAlert != nil && f.ReviewAlert.ReviewBy != "" {
+					entry.ReviewDue = f.ReviewAlert.ReviewBy
+				}
+				state.Entries[sa.URL] = entry
+			}
+		}
+		if err := state.Save(trimmedStatePath); err != nil {
+			fmt.Fprintf(stderr, "save watch state: %v\n", err)
+			return 1
+		}
+	}
+
 	if ctx.Err() != nil || report.Errors > 0 || ((*failOnAlerts || *failOnAlert) && report.FlaggedCount > 0) {
 		return 1
 	}
