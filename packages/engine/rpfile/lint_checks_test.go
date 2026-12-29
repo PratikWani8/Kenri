@@ -297,6 +297,17 @@ func TestLintInputAndParameterTypes(t *testing.T) {
 		}
 	})
 
+	t.Run("derived sharing name with builtin function call is allowed", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Derived = []engine.DerivedSpec{
+			{ID: "max", Expr: "max(age, 18)"},
+		}
+		doc.Rulepack.Criteria[1].When = "max >= 18"
+		if errs := Lint(doc); len(errs) != 0 {
+			t.Fatalf("expected derived calling builtin max() to lint clean, got %v", errs)
+		}
+	})
+
 	t.Run("undeclared identifier in derived is rejected", func(t *testing.T) {
 		doc := lintFixture()
 		doc.Rulepack.Derived = []engine.DerivedSpec{
