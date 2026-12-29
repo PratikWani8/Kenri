@@ -144,3 +144,53 @@ func FuzzParseISODate(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSimulate(f *testing.F) {
+	f.Add(int64(800000), true, "2026-01-01", "2026-06-01", "1m")
+	f.Add(int64(0), false, "2026-03-31", "2026-03-31", "1d")
+	f.Add(int64(-1), true, "0001-01-01", "0001-01-05", "")
+	f.Add(int64(100000), false, "9999-12-28", "9999-12-31", "7d")
+	f.Add(int64(50000), true, "2026-06-01", "2026-01-01", "1w")
+	f.Add(int64(50000), true, "", "", "1y")
+	f.Add(int64(50000), true, "2026-01-01", "2026-12-31", "0")
+	f.Add(int64(50000), true, "2026-01-01", "2026-12-31", "-5d")
+	f.Add(int64(50000), true, "not-a-date", "2026-02-29", "bad-step")
+	f.Fuzz(func(t *testing.T, income int64, enrolled bool, from, to, step string) {
+		rp := sampleRulepack()
+		_, _ = Simulate(rp, Inputs{
+			"dob":                  "2007-01-01",
+			"annual_family_income": income,
+			"enrolled":             enrolled,
+		}, from, to, step)
+	})
+}
+
+func FuzzEvaluateOpenFisca(f *testing.F) {
+	f.Add("p1", "", "2026-06", "2026-06-01", int64(800000), true)
+	f.Add("", "", "2026-06", "2026-06-01", int64(0), false)
+	f.Add("missing", "", "2026-06", "2026-06-01", int64(1000), true)
+	f.Add("p1", "h1", "2026-06", "2026-06-01", int64(-100), false)
+	f.Add("p1", "missing_hh", "", "", int64(50000), true)
+	f.Add("p1", "h1", "2026-06-01", "2026-06-01", int64(9223372036854775807), true)
+	f.Fuzz(func(t *testing.T, personKey, householdKey, period, asOf string, income int64, enrolled bool) {
+		rp := sampleRulepack()
+		req := OpenFiscaRequest{
+			Persons: map[string]map[string]map[string]any{
+				"p1": {
+					"dob":                  {period: "2007-01-01"},
+					"annual_family_income": {period: income},
+					"enrolled":             {asOf: enrolled},
+				},
+			},
+			Households: map[string]map[string]map[string]any{
+				"h1": {
+					"annual_family_income": {period: income},
+				},
+			},
+			Period:    period,
+			Person:    personKey,
+			Household: householdKey,
+		}
+		_, _ = EvaluateOpenFisca(rp, req, asOf)
+	})
+}
