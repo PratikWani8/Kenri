@@ -558,3 +558,49 @@ func TestDiffWatchClearsRemovedValidatorsAndPreservesNewOr304(t *testing.T) {
 		}
 	})
 }
+
+type cancelSpyFetcher struct {
+	robotsCalls int
+	fetchCalls  int
+	cancelFn    func()
+}
+
+func (s *cancelSpyFetcher) CheckRobots(context.Context, string) (bool, error) {
+	s.robotsCalls++
+	if s.cancelFn != nil {
+		s.cancelFn()
+	}
+	return true, nil
+}
+
+func (s *cancelSpyFetcher) FetchDigest(context.Context, string) (string, error) {
+	s.fetchCalls++
+	return "unused", nil
+}
+
+func TestCheckURLsSkipsRobotsAndFetchWhenCancelled(t *testing.T) {
+	t.Run("already cancelled skips both CheckRobots and FetchDigest", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		spy := &cancelSpyFetcher{}
+		obs := CheckURLs(ctx, spy, []string{"https://example.gov.in/a"}, 1, 0)
+		if spy.robotsCalls != 0 || spy.fetchCalls != 0 {
+			t.Fatalf("expected 0 calls when cancelled, got robots=%d fetch=%d", spy.robotsCalls, spy.fetchCalls)
+		}
+		if len(obs) != 1 || obs[0].Status != context.Canceled.Error() {
+			t.Fatalf("unexpected observations: %+v", obs)
+		}
+	})
+
+	t.Run("cancelled during CheckRobots skips FetchDigest even with zero delay", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		spy := &cancelSpyFetcher{cancelFn: cancel}
+		obs := CheckURLs(ctx, spy, []string{"https://example.gov.in/a"}, 1, 0)
+		if spy.robotsCalls != 1 || spy.fetchCalls != 0 {
+			t.Fatalf("expected robots=1 fetch=0, got robots=%d fetch=%d", spy.robotsCalls, spy.fetchCalls)
+		}
+		if len(obs) != 1 || obs[0].Status != context.Canceled.Error() {
+			t.Fatalf("unexpected observations: %+v", obs)
+		}
+	})
+}

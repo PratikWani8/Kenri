@@ -87,6 +87,7 @@ type MonitorReport struct {
 	ReviewAlerts int              `json:"review_alerts"`
 	SourceAlerts int              `json:"source_alerts"`
 	Errors       int              `json:"errors"`
+	ExitReason   string           `json:"exit_reason,omitempty"`
 	Findings     []ProgramFinding `json:"findings"`
 }
 

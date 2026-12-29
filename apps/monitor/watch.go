@@ -198,6 +198,9 @@ func CheckURLs(ctx context.Context, fetcher DigestFetcher, urls []string, worker
 	var hostMu sync.Mutex
 	hostNext := map[string]time.Time{}
 	waitTurn := func(raw string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if perHostDelay <= 0 {
 			return nil
 		}
@@ -232,6 +235,11 @@ func CheckURLs(ctx context.Context, fetcher DigestFetcher, urls []string, worker
 			for i := range jobs {
 				raw := unique[i]
 				obs := Observation{URL: raw, Status: "ok"}
+				if err := ctx.Err(); err != nil {
+					obs.Status = err.Error()
+					results[i] = obs
+					continue
+				}
 				if rp, ok := fetcher.(robotsPreflighter); ok {
 					// Resolve robots.txt before reserving a per-host page slot so
 					// workers waiting on a cold robots fetch do not consume their

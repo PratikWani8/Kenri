@@ -141,6 +141,12 @@ pnpm --dir apps/web test
 
 For production static builds and Vercel deployment, see [apps/docs/README.md](apps/docs/README.md).
 
+### Optional packet worker
+
+For HTTP rendering, set the same randomly generated `WORKER_PACKET_AUTH_TOKEN` on the API and worker. The worker requires at least 32 bytes after trimming whitespace. After rotating the token, verify a render through the API with synthetic data. A readiness check alone cannot confirm that the tokens match.
+
+Use opaque values for `X-Request-Id`. Never include secrets or personal data. The worker echoes valid caller IDs and logs them as `untrusted_request_id`, even for rejected requests. Use the worker-generated `request_id` to distinguish requests. Missing or invalid caller IDs are replaced with the worker ID in the response.
+
 ---
 
 ## Repository Map

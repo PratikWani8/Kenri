@@ -428,5 +428,9 @@
   "receipt.qr_not_found": "No QR code found in the selected image. Paste the receipt JSON below instead.",
   "receipt.qr_scan_unsupported": "Local QR scanning (BarcodeDetector) is not supported in this browser. Paste the receipt JSON below instead.",
   "receipt.qr_scan_failed": "Could not scan QR receipt. Paste the receipt JSON below instead.",
-  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead."
+  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead.",
+  "workspace.discard_unsaved_title": "சேமிக்காத மாற்றங்களை நீக்கவா?",
+  "workspace.discard_unsaved_body": "இந்தப் பட்டியலில் சேமிக்காத மாற்றங்கள் உள்ளன. இப்போது வெளியேறினால் அவை நீக்கப்படும்.",
+  "workspace.discard_unsaved_confirm": "மாற்றங்களை நீக்கு",
+  "workspace.discard_unsaved_cancel": "தொடர்ந்து திருத்து"
 }

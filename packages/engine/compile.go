@@ -190,6 +190,9 @@ func validateInputValue(spec InputSpec, v any) error {
 		}
 	case "money":
 		if m, ok := asMoney(v); ok {
+			if !isValidCurrencyCode(m.Currency) {
+				return fmt.Errorf("input %q: currency %q is not a valid 3-letter ISO 4217 code", spec.ID, m.Currency)
+			}
 			if spec.Currency != "" && !strings.EqualFold(m.Currency, spec.Currency) {
 				return fmt.Errorf("input %q: currency %q does not match declared %q", spec.ID, m.Currency, spec.Currency)
 			}
@@ -238,6 +241,23 @@ func validateInputValue(spec InputSpec, v any) error {
 		}
 	}
 	return nil
+}
+
+// isValidCurrencyCode reports whether s is a 3-letter ASCII code
+// (^[A-Za-z]{3}$), the ISO 4217 alphabetic format. Empty, whitespace-padded
+// and non-ASCII codes are rejected; case is left to the declared-currency
+// comparison, which is case-insensitive.
+func isValidCurrencyCode(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 func inputTypeError(spec InputSpec, v any) error {

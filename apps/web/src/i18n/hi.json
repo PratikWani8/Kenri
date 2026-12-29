@@ -428,5 +428,9 @@
   "receipt.qr_not_found": "No QR code found in the selected image. Paste the receipt JSON below instead.",
   "receipt.qr_scan_unsupported": "Local QR scanning (BarcodeDetector) is not supported in this browser. Paste the receipt JSON below instead.",
   "receipt.qr_scan_failed": "Could not scan QR receipt. Paste the receipt JSON below instead.",
-  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead."
+  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead.",
+  "workspace.discard_unsaved_title": "क्या बिना सहेजे बदलाव हटाएं?",
+  "workspace.discard_unsaved_body": "इस लिस्टिंग में आपके कुछ बदलाव अभी सहेजे नहीं गए हैं। अभी छोड़ने पर वे हट जाएंगे।",
+  "workspace.discard_unsaved_confirm": "बदलाव हटाएं",
+  "workspace.discard_unsaved_cancel": "संपादन जारी रखें"
 }

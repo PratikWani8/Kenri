@@ -30,6 +30,7 @@ const (
 	maxRequestBodyBytes = 1 << 20 // 1 MiB
 	maxTemplateBytes    = 2 << 20 // 2 MiB
 	authEnvVar          = "WORKER_PACKET_AUTH_TOKEN"
+	minAuthTokenBytes   = 32
 )
 
 var (
@@ -67,12 +68,23 @@ type RenderResponse struct {
 	Fields   map[string]any `json:"fields"`
 }
 
+var statusClasses = [...]string{"2xx", "3xx", "4xx", "5xx", "other"}
+
 // WorkerMetrics tracks payload-free Prometheus counters for worker-packet.
 type WorkerMetrics struct {
+	byStatus       [len(statusClasses)]atomic.Int64
 	RenderRequests atomic.Int64
 	RenderErrors   atomic.Int64
 	AuthFailures   atomic.Int64
 	Panics         atomic.Int64
+}
+
+func (m *WorkerMetrics) recordStatus(status int) {
+	index := len(statusClasses) - 1
+	if status >= 200 && status < 600 {
+		index = status/100 - 2
+	}
+	m.byStatus[index].Add(1)
 }
 
 // Render returns Prometheus text exposition for /metrics.
@@ -80,7 +92,8 @@ func (m *WorkerMetrics) Render() string {
 	if m == nil {
 		m = &WorkerMetrics{}
 	}
-	return fmt.Sprintf(
+	var b strings.Builder
+	fmt.Fprintf(&b,
 		"# HELP kenri_worker_render_requests_total Total authenticated render requests.\n"+
 			"# TYPE kenri_worker_render_requests_total counter\n"+
 			"kenri_worker_render_requests_total %d\n"+
@@ -95,6 +108,12 @@ func (m *WorkerMetrics) Render() string {
 			"kenri_worker_panics_total %d\n",
 		m.RenderRequests.Load(), m.RenderErrors.Load(), m.AuthFailures.Load(), m.Panics.Load(),
 	)
+	b.WriteString("# HELP kenri_worker_requests_by_status_total Worker HTTP requests by response status class.\n" +
+		"# TYPE kenri_worker_requests_by_status_total counter\n")
+	for i, class := range statusClasses {
+		fmt.Fprintf(&b, "kenri_worker_requests_by_status_total{status_class=%q} %d\n", class, m.byStatus[i].Load())
+	}
+	return b.String()
 }
 
 // TemplateIndex caches validated templates discovered under root and supports
@@ -709,6 +728,14 @@ func startReloadWatcher(ctx context.Context, sigCh <-chan os.Signal, idx *Templa
 	return done
 }
 
+func serverAuthToken() (string, error) {
+	token := strings.TrimSpace(os.Getenv(authEnvVar))
+	if len(token) < minAuthTokenBytes {
+		return "", fmt.Errorf("%s must be at least %d bytes for HTTP server mode", authEnvVar, minAuthTokenBytes)
+	}
+	return token, nil
+}
+
 func main() {
 	templateRoot := flag.String("templates", envOrDefault("TEMPLATE_ROOT", defaultTemplateRoot), "root directory for form templates")
 	addr := flag.String("addr", envOrDefault("ADDR", defaultListenAddr), "HTTP listen address")
@@ -722,9 +749,9 @@ func main() {
 		return
 	}
 
-	authToken := strings.TrimSpace(os.Getenv(authEnvVar))
-	if authToken == "" {
-		log.Fatalf("%s must be set for HTTP server mode", authEnvVar)
+	authToken, err := serverAuthToken()
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	idx, idxErr := BuildTemplateIndex(*templateRoot)
@@ -750,7 +777,7 @@ func main() {
 
 	srv := newServer(*addr, mux)
 	log.Printf("worker-packet listening on %s", srv.Addr)
-	err := serve(ctx, srv, defaultShutdownWait)
+	err = serve(ctx, srv, defaultShutdownWait)
 	stop()
 	signal.Stop(reloadCh)
 	<-reloadDone

@@ -428,5 +428,9 @@
   "receipt.qr_not_found": "No QR code found in the selected image. Paste the receipt JSON below instead.",
   "receipt.qr_scan_unsupported": "Local QR scanning (BarcodeDetector) is not supported in this browser. Paste the receipt JSON below instead.",
   "receipt.qr_scan_failed": "Could not scan QR receipt. Paste the receipt JSON below instead.",
-  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead."
+  "receipt.qr_too_large": "This receipt link is too large to fit in a local QR code. Use Copy #receipt link or download the JSON receipt instead.",
+  "workspace.discard_unsaved_title": "Discard unsaved changes?",
+  "workspace.discard_unsaved_body": "You have unsaved edits to this listing. Leaving now will discard them.",
+  "workspace.discard_unsaved_confirm": "Discard changes",
+  "workspace.discard_unsaved_cancel": "Keep editing"
 }

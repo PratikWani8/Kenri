@@ -428,5 +428,9 @@
   "receipt.qr_not_found": "নির্বাচিত ছবিতে কোনো QR কোড পাওয়া যায়নি। এর বদলে নিচে রসিদ JSON পেস্ট করুন।",
   "receipt.qr_scan_unsupported": "এই ব্রাউজারে স্থানীয় QR স্ক্যানিং (BarcodeDetector) সমর্থিত নয়। এর বদলে নিচে রসিদ JSON পেস্ট করুন।",
   "receipt.qr_scan_failed": "QR রসিদ স্ক্যান করা যায়নি। এর বদলে নিচে রসিদ JSON পেস্ট করুন।",
-  "receipt.qr_too_large": "এই রসিদের লিংকটি স্থানীয় QR কোডে ধরার জন্য অনেক বড়। এর বদলে #receipt লিংক কপি করুন অথবা JSON রসিদ ডাউনলোড করুন।"
+  "receipt.qr_too_large": "এই রসিদের লিংকটি স্থানীয় QR কোডে ধরার জন্য অনেক বড়। এর বদলে #receipt লিংক কপি করুন অথবা JSON রসিদ ডাউনলোড করুন।",
+  "workspace.discard_unsaved_title": "অসংরক্ষিত পরিবর্তন বাতিল করবেন?",
+  "workspace.discard_unsaved_body": "এই তালিকায় আপনার অসংরক্ষিত পরিবর্তন রয়েছে। এখন ছেড়ে গেলে সেগুলি মুছে যাবে।",
+  "workspace.discard_unsaved_confirm": "পরিবর্তন বাতিল করুন",
+  "workspace.discard_unsaved_cancel": "সম্পাদনা চালিয়ে যান"
 }

@@ -160,6 +160,43 @@ func TestInputValidation(t *testing.T) {
 	}
 }
 
+func TestValidateInputValueMoneyCurrency(t *testing.T) {
+	// No declared currency: empty/malformed codes must still be rejected
+	// here instead of failing later during comparison.
+	noCurrency := InputSpec{ID: "income", Type: "money"}
+	for _, cur := range []string{"", "   ", "IN", "INRR", "I1R", "I R", " INR", "INR "} {
+		err := validateInputValue(noCurrency, Money{Amount: 100, Currency: cur})
+		if err == nil || !strings.Contains(err.Error(), "not a valid 3-letter ISO 4217 code") {
+			t.Fatalf("currency %q: expected ISO 4217 error, got %v", cur, err)
+		}
+	}
+	// Map form (as decoded from JSON) goes through the same check.
+	if err := validateInputValue(noCurrency, map[string]any{"amount": 100, "currency": ""}); err == nil ||
+		!strings.Contains(err.Error(), "not a valid 3-letter ISO 4217 code") {
+		t.Fatalf("map money with empty currency: expected ISO 4217 error, got %v", err)
+	}
+	for _, cur := range []string{"INR", "inr", "InR"} {
+		if err := validateInputValue(noCurrency, Money{Amount: 100, Currency: cur}); err != nil {
+			t.Fatalf("currency %q: expected valid, got %v", cur, err)
+		}
+	}
+
+	declared := InputSpec{ID: "income", Type: "money", Currency: "INR"}
+	// Malformed beats mismatched: empty is an ISO 4217 error, not a mismatch.
+	if err := validateInputValue(declared, Money{Amount: 100, Currency: ""}); err == nil ||
+		!strings.Contains(err.Error(), "not a valid 3-letter ISO 4217 code") {
+		t.Fatalf("empty currency vs declared INR: expected ISO 4217 error, got %v", err)
+	}
+	// Well-formed but different currency keeps the mismatch error.
+	if err := validateInputValue(declared, Money{Amount: 100, Currency: "EUR"}); err == nil ||
+		!strings.Contains(err.Error(), "does not match declared") {
+		t.Fatalf("EUR vs declared INR: expected mismatch error, got %v", err)
+	}
+	if err := validateInputValue(declared, Money{Amount: 100, Currency: "inr"}); err != nil {
+		t.Fatalf("inr vs declared INR: expected valid, got %v", err)
+	}
+}
+
 func TestToInt64RejectsNonIntegerFloats(t *testing.T) {
 	for _, v := range []any{1.5, -0.1, math.NaN(), math.Inf(1), 1e30} {
 		if _, ok := toInt64(v); ok {

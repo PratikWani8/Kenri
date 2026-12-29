@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { programDetailHref, workspaceKey, type LiveProgram } from "../../lib/cloud-programs";
 import type { BulkSchemeRow } from "../../lib/byok-ai";
 import { changeMemberView, fetchMemberPage, memberPageSize, type MemberView } from "../../lib/workspace-members";
+import { attachNavigationGuards, createLeaveController } from "../../lib/workspace-leave-guard";
 import {
   buildSaveRpcCall,
   canWithdraw,
@@ -176,6 +177,11 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
   const [bulkNote, setBulkNote] = useState("");
   const [creating, setCreating] = useState(false);
   const [edits, setEdits] = useState<DraftEdits>();
+  const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
+  const leaveControllerRef = useRef(createLeaveController());
+  const keepEditingButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmDiscardButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -184,6 +190,7 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
     pendingProgram ? "account" : "submissions",
   );
   const editorHeading = useRef<HTMLHeadingElement>(null);
+  const selectAllEligibleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (pendingProgram) setWorkspaceTab("account");
@@ -338,43 +345,138 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
     return true;
   });
 
-  function changeQueue(nextFilter: Status | "", nextPage = 0) {
-    if (!leaveEditor()) return;
-    setSelected(undefined);
-    setBulkSelected({});
-    setBulkNote("");
-    setCreating(false);
-    setEvents([]);
-    setFilter(nextFilter);
-    setPage(nextPage);
-  }
+  const eligibleProposals = isEditorialReviewer(member?.role)
+    ? proposals.filter(
+        (proposal) =>
+          proposal.status === "submitted" &&
+          (proposal.author_id !== member?.id || member?.role === "master_admin"),
+      )
+    : [];
+  const allEligibleSelected =
+    eligibleProposals.length > 0 &&
+    eligibleProposals.every((proposal) => Object.hasOwn(bulkSelected, proposal.id));
+  const someEligibleSelected = eligibleProposals.some((proposal) =>
+    Object.hasOwn(bulkSelected, proposal.id),
+  );
 
-  function leaveEditor() {
-    if (busy || (edits && !window.confirm("Discard the unsaved changes to this listing?"))) return false;
+  useEffect(() => {
+    if (selectAllEligibleRef.current) {
+      selectAllEligibleRef.current.indeterminate = someEligibleSelected && !allEligibleSelected;
+    }
+  }, [someEligibleSelected, allEligibleSelected]);
+
+  useEffect(() => {
+    if (!edits) return;
+    return attachNavigationGuards(window, true, (proceed) => {
+      requestLeaveEditor(proceed);
+    });
+  }, [Boolean(edits), busy]);
+
+  useEffect(() => {
+    if (!discardDialogOpen) return;
+    keepEditingButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelDiscardDialog();
+        return;
+      }
+      if (event.key === "Tab") {
+        const first = keepEditingButtonRef.current;
+        const last = confirmDiscardButtonRef.current;
+        if (!first || !last) return;
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || (active !== last && active !== first)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || (active !== first && active !== last)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [discardDialogOpen]);
+
+  function clearEditorState() {
     setEdits(undefined);
     setDraftSpecs({});
     setRevisingLive(null);
-    return true;
+  }
+
+  function requestLeaveEditor(onConfirm: () => void) {
+    const outcome = leaveControllerRef.current.requestLeave({
+      isBusy: busy,
+      isDirty: Boolean(edits),
+      action: () => {
+        clearEditorState();
+        onConfirm();
+      },
+    });
+    if (outcome === "confirm") {
+      restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setDiscardDialogOpen(true);
+    }
+  }
+
+  function cancelDiscardDialog() {
+    leaveControllerRef.current.cancel();
+    setDiscardDialogOpen(false);
+    const previous = restoreFocusRef.current;
+    restoreFocusRef.current = null;
+    if (previous && previous.isConnected) {
+      requestAnimationFrame(() => previous.focus());
+    }
+  }
+
+  function confirmDiscardDialog() {
+    const ran = leaveControllerRef.current.confirm(busy);
+    if (!ran) return;
+    setDiscardDialogOpen(false);
+    restoreFocusRef.current = null;
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        editorHeading.current?.focus();
+      }
+    });
+  }
+
+  function changeQueue(nextFilter: Status | "", nextPage = 0) {
+    requestLeaveEditor(() => {
+      setSelected(undefined);
+      setBulkSelected({});
+      setBulkNote("");
+      setCreating(false);
+      setEvents([]);
+      setFilter(nextFilter);
+      setPage(nextPage);
+    });
   }
 
   function startRevision(live: LiveProgram) {
-    if (!leaveEditor()) return;
-    setSelected(undefined);
-    setEvents([]);
-    setCreating(true);
-    setRevisingLive(live);
-    setWorkspaceTab("submissions");
-    setDraftSpecs({
-      ...(live.slug ? { slug: live.slug } : {}),
-      ...(live.questions_spec && Object.keys(live.questions_spec).length > 0 ? { questions_spec: live.questions_spec } : {}),
-      ...(live.rulepack_spec && Object.keys(live.rulepack_spec).length > 0 ? { rulepack_spec: live.rulepack_spec } : {}),
+    requestLeaveEditor(() => {
+      setSelected(undefined);
+      setEvents([]);
+      setCreating(true);
+      setRevisingLive(live);
+      setWorkspaceTab("submissions");
+      setDraftSpecs({
+        ...(live.slug ? { slug: live.slug } : {}),
+        ...(live.questions_spec && Object.keys(live.questions_spec).length > 0 ? { questions_spec: live.questions_spec } : {}),
+        ...(live.rulepack_spec && Object.keys(live.rulepack_spec).length > 0 ? { rulepack_spec: live.rulepack_spec } : {}),
+      });
+      setMessage("");
+      setError("");
+      requestAnimationFrame(() => editorHeading.current?.focus());
     });
-    setMessage("");
-    setError("");
-    requestAnimationFrame(() => editorHeading.current?.focus());
   }
 
   async function run(operation: () => PromiseLike<{ error: { message: string } | null }>, success: string) {
+    leaveControllerRef.current.invalidate();
+    setDiscardDialogOpen(false);
     setBusy(true);
     setError("");
     setMessage("");
@@ -426,7 +528,9 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
         <div className="actions">
           <button className="secondary" type="button" disabled={busy} onClick={() => { setError(""); setRefresh((value) => value + 1); }}>{t("workspace.refresh")}</button>
           <button className="secondary" type="button" disabled={busy} onClick={() => {
-            if (leaveEditor()) void run(() => client.auth.signOut({ scope: "local" }), t("workspace.signed_out"));
+            requestLeaveEditor(() => {
+              void run(() => client.auth.signOut({ scope: "local" }), t("workspace.signed_out"));
+            });
           }}>{t("workspace.sign_out")}</button>
         </div>
       </div>
@@ -654,8 +758,35 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
               {visibleStatuses.map((status) => <option key={status} value={status}>{statuses[status]} ({counts[status] ?? 0})</option>)}
             </select></label>
             <button className="primary" type="button" disabled={busy} onClick={() => {
-              if (leaveEditor()) { setSelected(undefined); setRevisingLive(null); setCreating(true); }
+              requestLeaveEditor(() => { setSelected(undefined); setRevisingLive(null); setCreating(true); });
             }}>New listing <Icon name="arrow" /></button>
+            {eligibleProposals.length > 0 && (
+              <label className="workspace-bulk-check">
+                <input
+                  ref={selectAllEligibleRef}
+                  type="checkbox"
+                  checked={allEligibleSelected}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setBulkSelected((prev) => {
+                      const next = { ...prev };
+                      if (checked) {
+                        for (const proposal of eligibleProposals) {
+                          next[proposal.id] = proposal.version;
+                        }
+                      } else {
+                        for (const proposal of eligibleProposals) {
+                          delete next[proposal.id];
+                        }
+                      }
+                      return next;
+                    });
+                  }}
+                />
+                <span>Select all eligible on page ({eligibleProposals.length})</span>
+              </label>
+            )}
             {proposals.length ? <ul>
               {proposals.map((proposal) => {
                 const canBulkSelect =
@@ -687,10 +818,12 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                     )}
                     <button type="button" disabled={busy} aria-pressed={item?.id === proposal.id}
                       onClick={() => {
-                        if (proposal.id === selected || !leaveEditor()) return;
-                        setEvents([]);
-                        setCreating(false);
-                        setSelected(proposal.id);
+                        if (proposal.id === selected) return;
+                        requestLeaveEditor(() => {
+                          setEvents([]);
+                          setCreating(false);
+                          setSelected(proposal.id);
+                        });
                       }}>
                       <span>{proposal.title}</span><small>{isRevisionProposal(proposal) ? "Revision" : "New listing"} · {statuses[proposal.status]}</small>
                     </button>
@@ -848,7 +981,7 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                   </button>
                   {creating && activeRevisingLive && (
                     <button className="secondary" type="button" disabled={busy} onClick={() => {
-                      if (leaveEditor()) setCreating(false);
+                      requestLeaveEditor(() => setCreating(false));
                     }}>Cancel revision</button>
                   )}
                 </div>
@@ -962,8 +1095,8 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
           </div>
         </div>
       )}
-      {showEditorial && workspaceTab === "live" && (
-        <section id="workspace-panel-live" role="tabpanel" aria-labelledby="workspace-tab-live" className="panel workspace-members">
+      {showEditorial && (
+        <section id="workspace-panel-live" role="tabpanel" aria-labelledby="workspace-tab-live" className="panel workspace-members" hidden={workspaceTab !== "live"}>
           <h2>{t("workspace.live_heading")}</h2>
           <p>{t("workspace.live_description")}</p>
           <label>{t("workspace.live_filter_label")}
@@ -982,8 +1115,8 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
           </ul> : <p>{livePrograms.length ? t("workspace.live_no_match") : t("workspace.live_empty")}</p>}
         </section>
       )}
-      {showEditorial && workspaceTab === "imports" && (
-        <section id="workspace-panel-imports" role="tabpanel" aria-labelledby="workspace-tab-imports" className="panel workspace-members">
+      {showEditorial && (
+        <section id="workspace-panel-imports" role="tabpanel" aria-labelledby="workspace-tab-imports" className="panel workspace-members" hidden={workspaceTab !== "imports"}>
           <h2>{t("workspace.imports_heading")}</h2>
           <p>{t("workspace.imports_description")}</p>
           {inbox.length > 0 && (
@@ -1012,24 +1145,25 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                   className="primary"
                   disabled={busy || filteredInbox.length === 0}
                   onClick={() => {
-                    if (!leaveEditor()) return;
-                    const batch = filteredInbox.slice(0, 5);
-                    void run(async () => {
-                      let claimed = 0;
-                      let lastId: string | undefined;
-                      for (const candidate of batch) {
-                        const res = await client.rpc("workspace_claim_import", { source_input: candidate.source });
-                        if (res.error) return res;
-                        claimed += 1;
-                        lastId = (res.data as Proposal)?.id;
-                      }
-                      setFilter("");
-                      setPage(0);
-                      setEvents([]);
-                      if (lastId) setSelected(lastId);
-                      setCreating(false);
-                      return { data: claimed, error: null };
-                    }, `Claimed ${batch.length} source(s) as drafts in Editorial queue.`);
+                    requestLeaveEditor(() => {
+                      const batch = filteredInbox.slice(0, 5);
+                      void run(async () => {
+                        let claimed = 0;
+                        let lastId: string | undefined;
+                        for (const candidate of batch) {
+                          const res = await client.rpc("workspace_claim_import", { source_input: candidate.source });
+                          if (res.error) return res;
+                          claimed += 1;
+                          lastId = (res.data as Proposal)?.id;
+                        }
+                        setFilter("");
+                        setPage(0);
+                        setEvents([]);
+                        if (lastId) setSelected(lastId);
+                        setCreating(false);
+                        return { data: claimed, error: null };
+                      }, `Claimed ${batch.length} source(s) as drafts in Editorial queue.`);
+                    });
                   }}
                 >
                   Claim top {Math.min(5, filteredInbox.length)} as drafts
@@ -1044,26 +1178,27 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                 <small> · {candidate.category} · {candidate.authority} ({candidate.region})</small>
               </span>
               <button type="button" className="secondary" disabled={busy} onClick={() => {
-                if (!leaveEditor()) return;
-                void run(async () => {
-                  const response = await client.rpc("workspace_claim_import", { source_input: candidate.source });
-                  if (!response.error) {
-                    setFilter("");
-                    setPage(0);
-                    setEvents([]);
-                    setSelected((response.data as Proposal).id);
-                    setCreating(false);
-                    setWorkspaceTab("submissions");
-                  }
-                  return response;
-                }, "Source claimed as a draft.");
+                requestLeaveEditor(() => {
+                  void run(async () => {
+                    const response = await client.rpc("workspace_claim_import", { source_input: candidate.source });
+                    if (!response.error) {
+                      setFilter("");
+                      setPage(0);
+                      setEvents([]);
+                      setSelected((response.data as Proposal).id);
+                      setCreating(false);
+                      setWorkspaceTab("submissions");
+                    }
+                    return response;
+                  }, "Source claimed as a draft.");
+                });
               }}>{t("workspace.imports_claim_draft")}</button>
             </li>)}
           </ul> : <p>{inbox.length ? "No imported sources match these filters. Try clearing your search or unchecking the dataset filter." : t("workspace.imports_empty")}</p>}
         </section>
       )}
-      {member && isAdmin(member.role) && workspaceTab === "team" && (
-        <div id="workspace-panel-team" role="tabpanel" aria-labelledby="workspace-tab-team">
+      {member && isAdmin(member.role) && (
+        <div id="workspace-panel-team" role="tabpanel" aria-labelledby="workspace-tab-team" hidden={workspaceTab !== "team"}>
         <section className="panel workspace-members" id="workspace-team">
           <h2>{t("workspace.team_heading")}</h2>
           <p>{t("workspace.team_description")}</p>
@@ -1124,11 +1259,63 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
       )}
         </div>
       )}
-      {member && (!showEditorial || workspaceTab === "account") && (
-        <div id="workspace-panel-account" role="tabpanel" aria-labelledby="workspace-tab-account">
+      {member && (
+        <div id="workspace-panel-account" role="tabpanel" aria-labelledby="workspace-tab-account" hidden={Boolean(showEditorial && workspaceTab !== "account")}>
           <WorkspaceAccount client={client} displayName={member.display_name} refresh={refresh}
             pendingProgram={pendingProgram} onClearProgram={onClearProgram}
             onProfileSaved={(name) => setMember((current) => current && { ...current, display_name: name })} />
+        </div>
+      )}
+      {discardDialogOpen && (
+        <div
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) cancelDiscardDialog();
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 50,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            backgroundColor: "rgba(0, 0, 0, 0.35)",
+          }}
+        >
+          <div
+            className="panel"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="workspace-discard-title"
+            aria-describedby="workspace-discard-body"
+            style={{
+              width: "100%",
+              maxWidth: "28rem",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.18)",
+            }}
+          >
+            <h2 id="workspace-discard-title">{t("workspace.discard_unsaved_title")}</h2>
+            <p id="workspace-discard-body">{t("workspace.discard_unsaved_body")}</p>
+            <div className="actions">
+              <button
+                ref={keepEditingButtonRef}
+                className="secondary"
+                type="button"
+                onClick={cancelDiscardDialog}
+              >
+                {t("workspace.discard_unsaved_cancel")}
+              </button>
+              <button
+                ref={confirmDiscardButtonRef}
+                className="primary"
+                type="button"
+                onClick={confirmDiscardDialog}
+              >
+                {t("workspace.discard_unsaved_confirm")}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </>

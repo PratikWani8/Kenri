@@ -111,6 +111,20 @@ test('a non-JSON error body is still a KenriApiError, not a SyntaxError', async 
   );
 });
 
+test('a non-JSON 200 OK response throws KenriApiError with invalid_json', async () => {
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+  });
+  const client = new KenriClient('http://localhost:8080', mockFetch);
+  await assert.rejects(
+    () => client.listSchemes(),
+    (err) => err instanceof KenriApiError && err.status === 200 && err.code === 'invalid_json',
+  );
+});
+
 test('requests abort after timeoutMs', async () => {
   const mockFetch = (url, opts) => new Promise((resolve, reject) => {
     opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
@@ -527,4 +541,21 @@ test('KenriLocalClient forwards expectedSha256 to loadEngine', async () => {
   const res = await local.evaluate({ id: 's1' }, {}, '2026-12-20');
   assert.equal(res.data.outcome, 'eligible');
   assert.deepEqual(seenOptions, [{ expectedSha256: digest }]);
+});
+
+test('KenriClient rethrows non-SyntaxError body read failures instead of invalid_json', async () => {
+  const client = new KenriClient('https://api.example.test', async () => ({
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    headers: new Headers(),
+    json: async () => {
+      throw new TypeError('stream read failed');
+    },
+  }));
+
+  await assert.rejects(
+    () => client.listSchemes(),
+    (err) => err instanceof TypeError && err.message === 'stream read failed',
+  );
 });

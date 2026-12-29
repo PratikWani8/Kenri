@@ -52,6 +52,13 @@ func TestRecoveryReturnsJSON500WithoutPanicDetails(t *testing.T) {
 			if !strings.Contains(logs.String(), tc.wantLogged) {
 				t.Errorf("unexpected logged status: %s", logs.String())
 			}
+			class := "5xx"
+			if tc.status != 0 {
+				class = "2xx"
+			}
+			if !strings.Contains(metrics.Render(), `kenri_worker_requests_by_status_total{status_class="`+class+`"} 1`+"\n") {
+				t.Errorf("expected recovered response in %s", class)
+			}
 			if got := metrics.Panics.Load(); got != 1 {
 				t.Errorf("panics metric = %d, want 1", got)
 			}
@@ -156,5 +163,96 @@ func TestMetricsExposePanicsCounter(t *testing.T) {
 	m.Panics.Add(2)
 	if !strings.Contains(m.Render(), "kenri_worker_panics_total 2\n") {
 		t.Fatalf("metrics output missing panics counter:\n%s", m.Render())
+	}
+}
+
+func TestServerAuthToken(t *testing.T) {
+	for _, token := range []string{
+		"", "x", " " + strings.Repeat("a", 31) + " ",
+		strings.Repeat("a", 32), " " + strings.Repeat("a", 32) + " ",
+		strings.Repeat("\u00e9", 16),
+	} {
+		t.Setenv(authEnvVar, token)
+		got, err := serverAuthToken()
+		want := strings.TrimSpace(token)
+		if len(want) < 32 {
+			if err == nil || got != "" {
+				t.Errorf("accepted %d-byte token", len(want))
+			}
+		} else if err != nil || got != want {
+			t.Errorf("rejected %d-byte token: %v", len(want), err)
+		}
+	}
+}
+
+func TestWorkerRequestID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ids  []string
+		echo bool
+	}{
+		{"valid", []string{"trace_42.a-B"}, true},
+		{"limit", []string{strings.Repeat("a", 128)}, true},
+		{"missing", nil, false},
+		{"duplicate", []string{"first", "second"}, false},
+		{"oversized", []string{strings.Repeat("b", 129)}, false},
+		{"injection", []string{"bad\r\nstatus=200"}, false},
+		{"spaces", []string{"bad id"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			handler := withRecoveryAndAccessLog(http.NotFoundHandler(), nil, &logs)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, id := range tc.ids {
+				req.Header.Add("X-Request-Id", id)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			id := rec.Header().Get("X-Request-Id")
+			if tc.echo {
+				if id != tc.ids[0] {
+					t.Fatalf("unexpected echoed ID %q", id)
+				}
+			} else if len(id) != 32 || !validRequestID.MatchString(id) {
+				t.Fatalf("expected generated ID, got %q", id)
+			}
+			_, fields, ok := strings.Cut(logs.String(), " request_id=")
+			workerID, callerID, supplied := strings.Cut(strings.TrimSuffix(fields, "\n"), " untrusted_request_id=")
+			if !ok || len(workerID) != 32 || !validRequestID.MatchString(workerID) || strings.Count(logs.String(), "\n") != 1 {
+				t.Fatalf("unexpected log %q", logs.String())
+			}
+			if supplied != tc.echo || (supplied && callerID != id) || (!supplied && workerID != id) {
+				t.Fatalf("incorrect request ID attribution for %q in %q", id, logs.String())
+			}
+		})
+	}
+}
+
+func TestWorkerRequestsByStatus(t *testing.T) {
+	m := &WorkerMetrics{}
+	for _, code := range []int{0, 204, 302, 401, 404, 600} {
+		handler := withRecoveryAndAccessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if code != 0 {
+				w.WriteHeader(code)
+				w.WriteHeader(500)
+			}
+		}), m, nil)
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}
+	out := m.Render()
+	const metric = "kenri_worker_requests_by_status_total"
+	if strings.Count(out, metric+"{") != 5 || !strings.Contains(out, "# TYPE "+metric+" counter\n") {
+		t.Fatalf("unexpected status metrics: %s", out)
+	}
+	for _, sample := range []string{
+		`{status_class="2xx"} 2`,
+		`{status_class="3xx"} 1`,
+		`{status_class="4xx"} 2`,
+		`{status_class="5xx"} 0`,
+		`{status_class="other"} 1`,
+	} {
+		if !strings.Contains(out, metric+sample+"\n") {
+			t.Errorf("missing %s in %s", sample, out)
+		}
 	}
 }

@@ -126,6 +126,7 @@ export class KenriClient {
       // is not JSON must still become a KenriApiError, not a SyntaxError.
       // Preserve caller cancellation if the signal aborts mid-body.
       let body = null;
+      let parseFailed = false;
       try {
         body = await res.json();
       } catch (err) {
@@ -135,11 +136,18 @@ export class KenriClient {
         if (fetchSignal?.aborted) {
           throw fetchSignal.reason || err;
         }
+        if (!(err instanceof SyntaxError)) {
+          throw err;
+        }
         body = null;
+        parseFailed = true;
       }
       if (!res.ok) {
         const err = body?.error || {};
         throw new KenriApiError(res.status, err.code || 'unknown_error', err.message || res.statusText, err.details);
+      }
+      if (parseFailed) {
+        throw new KenriApiError(res.status, 'invalid_json', 'expected a valid JSON response body');
       }
       return body;
     }
