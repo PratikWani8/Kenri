@@ -81,10 +81,73 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+const OFFLINE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Offline — Kenri</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f6f4ef;
+      color: #1c2420;
+    }
+    main {
+      width: min(100%, 28rem);
+      padding: 2rem;
+      border-radius: 1rem;
+      border: 1px solid #d9d4c7;
+      background: #ffffff;
+      box-shadow: 0 8px 24px rgba(28, 36, 32, 0.08);
+    }
+    h1 { margin: 0 0 0.75rem; font-size: 1.5rem; line-height: 1.25; }
+    p { margin: 0 0 1.5rem; line-height: 1.55; color: #4a5550; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+    button, a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.65rem 1.15rem;
+      border-radius: 0.6rem;
+      font: inherit;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button { border: none; background: #1d4ed8; color: #ffffff; }
+    a { border: 1px solid #cfd6d2; color: #1c2420; background: transparent; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #141917; color: #edf1ef; }
+      main { background: #1c2320; border-color: #2f3a35; }
+      p { color: #b7c2bc; }
+      a { color: #edf1ef; border-color: #3a4741; }
+    }
+  </style>
+</head>
+<body>
+  <main role="status" aria-live="polite">
+    <h1>You are offline</h1>
+    <p>Kenri could not reach the network and this page is not saved offline yet. Check your connection and try again.</p>
+    <div class="actions">
+      <button type="button" onclick="window.location.reload()">Retry</button>
+      <a href="/">Go to homepage</a>
+    </div>
+  </main>
+</body>
+</html>`;
+
 function offlineResponse(contentType = "application/json") {
   return new Response(
     contentType === "text/html"
-      ? "The app is unavailable offline. Open it online once to save the app shell."
+      ? OFFLINE_HTML
       : JSON.stringify({ error: "Offline" }),
     {
       status: 503,
@@ -103,23 +166,47 @@ function markCachedResponse(response) {
   });
 }
 
+let catalogCacheQueue = Promise.resolve();
+
+function enqueueCatalogCacheOp(op) {
+  const next = catalogCacheQueue.then(op, op);
+  catalogCacheQueue = next.catch(() => undefined);
+  return next;
+}
+
+function touchCacheEntry(cacheName, key, response) {
+  if (cacheName !== CATALOG_CACHE_NAME || !key || !response || !response.ok) {
+    return Promise.resolve();
+  }
+  const copy = response.clone();
+  return enqueueCatalogCacheOp(async () => {
+    const cache = await caches.open(cacheName);
+    const existing = await cache.match(key);
+    if (!existing) return;
+    await cache.delete(key);
+    await cache.put(key, copy);
+  }).catch(() => undefined);
+}
+
 function saveResponse(cacheName, key, response, maxEntries = 0) {
   if (!response.ok) return Promise.resolve();
   const copy = response.clone();
-  return caches
-    .open(cacheName)
-    .then((cache) => cache.put(key, copy))
-    .then(async () => {
-      if (maxEntries === 0) return;
-      const cache = await caches.open(cacheName);
-      const keys = await cache.keys();
-      await Promise.all(
-        keys
-          .slice(0, Math.max(0, keys.length - maxEntries))
-          .map((oldKey) => cache.delete(oldKey)),
-      );
-    })
-    .catch(() => undefined);
+  const write = async () => {
+    const cache = await caches.open(cacheName);
+    if (maxEntries > 0) {
+      await cache.delete(key).catch(() => undefined);
+    }
+    await cache.put(key, copy);
+    if (maxEntries === 0) return;
+    const keys = await cache.keys();
+    await Promise.all(
+      keys
+        .slice(0, Math.max(0, keys.length - maxEntries))
+        .map((oldKey) => cache.delete(oldKey)),
+    );
+  };
+  const op = cacheName === CATALOG_CACHE_NAME ? enqueueCatalogCacheOp(write) : write();
+  return op.catch(() => undefined);
 }
 
 function staleWhileRevalidate(event, request, cacheName, keyPromise = Promise.resolve(request)) {
@@ -147,11 +234,16 @@ function staleWhileRevalidate(event, request, cacheName, keyPromise = Promise.re
     .catch(() => null);
 
   event.waitUntil(updatePromise.then(() => undefined));
-  return cachedPromise.then((cached) =>
-    cached
-      ? markCachedResponse(cached)
-      : updatePromise.then((response) => response ?? offlineResponse()),
-  );
+  return cachedPromise.then((cached) => {
+    if (cached) {
+      const hitResponse = markCachedResponse(cached.clone());
+      event.waitUntil(
+        resolvedKeyPromise.then((key) => touchCacheEntry(cacheName, key, cached)),
+      );
+      return hitResponse;
+    }
+    return updatePromise.then((response) => response ?? offlineResponse());
+  });
 }
 
 function cacheFirst(event, request, cacheName) {
