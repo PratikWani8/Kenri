@@ -404,7 +404,7 @@ func Lint(doc *Document) []string {
 		declared[d.ID] = true
 	}
 	for _, d := range rp.Derived {
-		for _, id := range extractIdentifiers(d.Expr) {
+		for _, id := range extractVarIdentifiers(d.Expr) {
 			if id == d.ID || !declared[id] {
 				errs = append(errs, fmt.Sprintf("derived %q references unknown identifier %q", d.ID, id))
 			}
@@ -583,6 +583,14 @@ func intervalsOverlap(a, b engine.EffectiveInterval) bool {
 }
 
 func extractIdentifiers(expr string) []string {
+	return extractIdentifiersMode(expr, false)
+}
+
+func extractVarIdentifiers(expr string) []string {
+	return extractIdentifiersMode(expr, true)
+}
+
+func extractIdentifiersMode(expr string, skipCalls bool) []string {
 	var out []string
 	inQuote := byte(0)
 	for i := 0; i < len(expr); i++ {
@@ -602,7 +610,17 @@ func extractIdentifiers(expr string) []string {
 			for i < len(expr) && ((expr[i] >= 'a' && expr[i] <= 'z') || (expr[i] >= 'A' && expr[i] <= 'Z') || (expr[i] >= '0' && expr[i] <= '9') || expr[i] == '_' || expr[i] == '.') {
 				i++
 			}
-			out = append(out, expr[start:i])
+			isCall := false
+			if skipCalls {
+				j := i
+				for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t') {
+					j++
+				}
+				isCall = j < len(expr) && expr[j] == '('
+			}
+			if !isCall {
+				out = append(out, expr[start:i])
+			}
 			i--
 		}
 	}
