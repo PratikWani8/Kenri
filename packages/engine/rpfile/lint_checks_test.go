@@ -235,6 +235,80 @@ func TestLintSourceReferences(t *testing.T) {
 	})
 }
 
+func TestLintInputAndParameterTypes(t *testing.T) {
+	validTypes := []string{"bool", "int", "decimal", "money", "date", "enum", "string", "list<person>"}
+	for _, typ := range validTypes {
+		t.Run("valid input "+typ, func(t *testing.T) {
+			doc := lintFixture()
+			doc.Rulepack.Inputs[0].Type = typ
+			if errs := Lint(doc); hasErr(errs, "invalid type") {
+				t.Fatalf("expected valid input type %q, got %v", typ, errs)
+			}
+		})
+		t.Run("valid parameter "+typ, func(t *testing.T) {
+			doc := lintFixture()
+			doc.Rulepack.Parameters[0].Type = typ
+			if errs := Lint(doc); hasErr(errs, "invalid type") {
+				t.Fatalf("expected valid parameter type %q, got %v", typ, errs)
+			}
+		})
+	}
+
+	t.Run("invalid input type", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Inputs[0].Type = "monye"
+		errs := Lint(doc)
+		if !hasErr(errs, `input "income" has invalid type "monye"`) {
+			t.Fatalf("expected invalid input type error, got %v", errs)
+		}
+	})
+
+	t.Run("invalid parameter type", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Parameters[0].Type = "monye"
+		errs := Lint(doc)
+		if !hasErr(errs, `parameter "income_cap" has invalid type "monye"`) {
+			t.Fatalf("expected invalid parameter type error, got %v", errs)
+		}
+	})
+
+	t.Run("duplicate parameter id", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Parameters = append(doc.Rulepack.Parameters, engine.ParameterSpec{
+			ID:     "income_cap",
+			Type:   "money",
+			Source: "notif",
+		})
+		errs := Lint(doc)
+		if !hasErr(errs, `duplicate parameter id "income_cap"`) {
+			t.Fatalf("expected duplicate parameter id error, got %v", errs)
+		}
+	})
+
+	t.Run("forward derived reference is allowed", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Derived = []engine.DerivedSpec{
+			{ID: "eligible_age", Expr: "adult and age >= 18"},
+			{ID: "adult", Expr: "age >= 18"},
+		}
+		doc.Rulepack.Criteria[1].When = "eligible_age"
+		if errs := Lint(doc); len(errs) != 0 {
+			t.Fatalf("expected forward derived reference to lint clean, got %v", errs)
+		}
+	})
+
+	t.Run("undeclared identifier in derived is rejected", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Derived = []engine.DerivedSpec{
+			{ID: "adult", Expr: "unknown_var >= 18"},
+		}
+		errs := Lint(doc)
+		if !hasErr(errs, `derived "adult" references unknown identifier "unknown_var"`) {
+			t.Fatalf("expected unknown identifier error, got %v", errs)
+		}
+	})
+}
+
 func TestLintAllShippedRulepacksStayClean(t *testing.T) {
 	files, err := FindRulepacks(filepath.Join("..", "..", "..", "rulepacks"))
 	if err != nil {
