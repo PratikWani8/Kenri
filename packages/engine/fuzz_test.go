@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func FuzzParseExpr(f *testing.F) {
 	seeds := []string{
@@ -124,11 +127,20 @@ func FuzzParseISODate(f *testing.F) {
 		"0001-01-01",
 		"9999-12-31",
 		"not-a-date",
+		"2026-6-1",
+		"0000-01-01",
+		"2026-06-01T10:00:00Z",
 	}
 	for _, s := range seeds {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		_, _, _, _ = parseISODate(s)
+		y, m, d, err := parseISODate(s)
+		if err != nil {
+			return
+		}
+		if y < 1 || y > 9999 || fmt.Sprintf("%04d-%02d-%02d", y, m, d) != s {
+			t.Errorf("parseISODate(%q) accepted a non-strict date", s)
+		}
 	})
 }

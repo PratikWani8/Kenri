@@ -54,6 +54,10 @@ tests:
       lives_in_uk: false
       overseas_exception: true
     expect: eligible
+    expect_criteria:
+      universal-credit: true
+      earnings: true
+      residence: true
   - name: Conditional overseas rule unresolved
     as_of: 2026-12-06
     given:
@@ -61,6 +65,11 @@ tests:
       pay_threshold: true
       lives_in_uk: false
     expect: needs_info
+    expect_missing: [overseas_exception]
+    expect_criteria:
+      universal-credit: true
+      earnings: true
+      residence: unknown
   - name: Below earnings threshold
     as_of: 2026-12-06
     given:
@@ -68,6 +77,10 @@ tests:
       pay_threshold: false
       lives_in_uk: true
     expect: ineligible
+    expect_criteria:
+      universal-credit: true
+      earnings: false
+      residence: true
   - name: Applicant does not receive Universal Credit
     as_of: 2026-12-06
     given:
@@ -75,6 +88,10 @@ tests:
       pay_threshold: true
       lives_in_uk: true
     expect: ineligible
+    expect_criteria:
+      universal-credit: false
+      earnings: true
+      residence: true
   - name: Before the current recorded rule version
     as_of: 2026-12-05
     given:

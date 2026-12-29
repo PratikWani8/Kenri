@@ -69,6 +69,10 @@ tests:
       percentage_12th: 85
       enrolled: true
     expect: eligible
+    expect_criteria:
+      income-cap: false
+      enrolled: true
+      merit-percentile: true
   - name: one unit over is ineligible
     as_of: 2026-06-01
     given:
@@ -76,6 +80,10 @@ tests:
       percentage_12th: 85
       enrolled: true
     expect: ineligible
+    expect_criteria:
+      income-cap: true
+      enrolled: true
+      merit-percentile: true
   - name: at merit percentile threshold is eligible
     as_of: 2026-06-01
     given:
@@ -83,6 +91,21 @@ tests:
       percentage_12th: 80
       enrolled: true
     expect: eligible
+    expect_criteria:
+      income-cap: false
+      enrolled: true
+      merit-percentile: true
+  - name: missing income needs info
+    as_of: 2026-06-01
+    given:
+      percentage_12th: 85
+      enrolled: true
+    expect: needs_info
+    expect_missing: [annual_family_income]
+    expect_criteria:
+      income-cap: unknown
+      enrolled: true
+      merit-percentile: true
   - name: one day before effective date is not in force
     as_of: 2025-12-31
     given:

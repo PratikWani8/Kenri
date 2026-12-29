@@ -564,7 +564,21 @@ func toMemberSlice(v any) ([]map[string]any, bool) {
 	}
 }
 
+// parseISODate accepts only YYYY-MM-DD with a year from 0001 to 9999.
 func parseISODate(s string) (int, int, int, error) {
+	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
+		return 0, 0, 0, fmt.Errorf("invalid ISO date %q", s)
+	}
+	for i := 0; i < len(s); i++ {
+		if i != 4 && i != 7 && (s[i] < '0' || s[i] > '9') {
+			return 0, 0, 0, fmt.Errorf("invalid ISO date %q", s)
+		}
+	}
+	return parseUnpaddedDate(s)
+}
+
+// parseUnpaddedDate also accepts dates such as 2026-6-30, for sunset comparisons.
+func parseUnpaddedDate(s string) (int, int, int, error) {
 	parts := strings.Split(s, "-")
 	if len(parts) != 3 {
 		return 0, 0, 0, fmt.Errorf("invalid ISO date %q", s)
@@ -572,7 +586,7 @@ func parseISODate(s string) (int, int, int, error) {
 	y, err1 := strconv.Atoi(parts[0])
 	m, err2 := strconv.Atoi(parts[1])
 	d, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m) {
+	if err1 != nil || err2 != nil || err3 != nil || y < 1 || m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m) {
 		return 0, 0, 0, fmt.Errorf("invalid ISO date %q", s)
 	}
 	return y, m, d, nil
@@ -711,11 +725,11 @@ func parameterValueActive(pv ParameterValue, asOf string) bool {
 }
 
 func compareISODates(a, b string) (int, bool) {
-	ay, am, ad, err := parseISODate(a)
+	ay, am, ad, err := parseUnpaddedDate(a)
 	if err != nil {
 		return 0, false
 	}
-	by, bm, bd, err := parseISODate(b)
+	by, bm, bd, err := parseUnpaddedDate(b)
 	if err != nil {
 		return 0, false
 	}

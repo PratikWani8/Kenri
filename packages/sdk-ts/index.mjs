@@ -21,10 +21,52 @@ export class KenriWasmError extends Error {
 const RETRYABLE_STATUSES = new Set([429, 503]);
 
 function parseRetryAfterMs(header) {
-  if (!header) return null;
-  const seconds = Number(header.trim());
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  return Math.min(seconds * 1000, 10000);
+  const value = header?.trim();
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) {
+    return seconds < 0 ? null : Math.min(seconds * 1000, 10000);
+  }
+
+  const now = Date.now();
+  const retryAt = parseHttpDate(value, now);
+  return retryAt === null ? null : Math.max(0, Math.min(retryAt - now, 10000));
+}
+
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+
+function parseHttpDate(value, now) {
+  // Normalize IMF-fixdate, RFC 850 and asctime to the same UTC fields.
+  const imf = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([a-z]{3}) (\d{4}) (\d{2}:\d{2}:\d{2}) GMT$/i.exec(value);
+  const obsolete = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([a-z]{3})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/i.exec(value);
+  let fields = imf || obsolete;
+  if (!fields) {
+    const match = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([a-z]{3}) ( [1-9]|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/i.exec(value);
+    if (!match) return null;
+    const [, month, day, time, year] = match;
+    fields = [value, day, month, year, time];
+  }
+
+  const day = Number(fields[1]);
+  const month = MONTHS.indexOf(fields[2].toLowerCase());
+  let year = Number(fields[3]);
+  const [hour, minute, second] = fields[4].split(':').map(Number);
+  if (month < 0 || hour > 23 || minute > 59 || second > 59) return null;
+
+  const date = new Date(0);
+  date.setUTCHours(hour, minute, second);
+  if (obsolete) {
+    // RFC 9110: choose the latest matching year at most 50 years ahead.
+    const limit = new Date(now);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    year += Math.floor((limit.getUTCFullYear() - year) / 100) * 100;
+    date.setUTCFullYear(year, month, day);
+    if (date > limit) year -= 100;
+  }
+  date.setUTCFullYear(year, month, day);
+  // Date silently rolls impossible days into an adjacent month.
+  if (date.getUTCMonth() !== month || date.getUTCDate() !== day) return null;
+  return date.getTime();
 }
 
 function sleepWithSignal(ms, signal) {
@@ -201,6 +243,29 @@ export class KenriClient {
   }
 }
 
+function validateLocalInputs(rulepack, inputs) {
+  if (!rulepack || typeof rulepack !== 'object' || Array.isArray(rulepack)) {
+    throw new TypeError('rulepack must be a non-null object.');
+  }
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
+    throw new TypeError('inputs must be a non-null object.');
+  }
+}
+
+function localOptions({ includeHints, provenances }) {
+  if (includeHints === undefined && provenances === undefined) return undefined;
+  return JSON.stringify({
+    include_hints: includeHints === undefined ? undefined : Boolean(includeHints),
+    provenances,
+  });
+}
+
+function parseWasmResult(raw) {
+  const data = JSON.parse(raw);
+  if (data?.error) throw new KenriWasmError(String(data.error));
+  return data;
+}
+
 export class KenriLocalClient {
   constructor(options = {}) {
     this._loadEngine =
@@ -209,6 +274,7 @@ export class KenriLocalClient {
       typeof options.evaluator === 'function' ? options.evaluator : null;
     this._screener =
       typeof options.screener === 'function' ? options.screener : null;
+    this._simulator = typeof options.simulator === 'function' ? options.simulator : null;
     this._hasCustomEngine =
       typeof options.evaluator === 'function' || typeof options.loadEngine === 'function';
     this._expectedSha256 =
@@ -245,30 +311,37 @@ export class KenriLocalClient {
   }
 
   async evaluate(rulepack, inputs, asOf, options = {}) {
-    if (!rulepack || typeof rulepack !== 'object' || Array.isArray(rulepack)) {
-      throw new TypeError('rulepack must be a non-null object.');
-    }
-    if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
-      throw new TypeError('inputs must be a non-null object.');
-    }
+    validateLocalInputs(rulepack, inputs);
     if (typeof asOf !== 'string' || asOf.trim() === '') {
       throw new TypeError('asOf must be a non-empty ISO date string.');
     }
 
     const evaluator = await this._ensureEvaluator();
-    const wasmOpts =
-      options.includeHints !== undefined
-        ? JSON.stringify({ include_hints: Boolean(options.includeHints) })
-        : undefined;
+    const wasmOpts = localOptions(options);
     const raw =
       wasmOpts !== undefined
         ? evaluator(JSON.stringify(rulepack), JSON.stringify(inputs), asOf, wasmOpts)
         : evaluator(JSON.stringify(rulepack), JSON.stringify(inputs), asOf);
-    const decision = JSON.parse(raw);
-    if (decision && typeof decision === 'object' && 'error' in decision && decision.error) {
-      throw new KenriWasmError(String(decision.error));
+    return { data: parseWasmResult(raw) };
+  }
+
+  async simulate(rulepack, inputs, from, to, step = '') {
+    validateLocalInputs(rulepack, inputs);
+    if (typeof from !== 'string' || !from.trim() || typeof to !== 'string' || !to.trim()) {
+      throw new TypeError('from and to must be non-empty ISO date strings.');
     }
-    return { data: decision };
+    if (typeof step !== 'string') throw new TypeError('step must be a string.');
+
+    let simulator = this._simulator;
+    if (!simulator && !this._hasCustomEngine) {
+      await this._ensureEvaluator();
+      simulator = globalThis.kenriSimulate;
+    }
+    if (typeof simulator !== 'function') {
+      throw new KenriWasmError('kenriSimulate is unavailable. Load a compatible engine or provide a simulator.');
+    }
+    const raw = simulator(JSON.stringify(rulepack), JSON.stringify(inputs), from, to, step);
+    return { data: parseWasmResult(raw) };
   }
 
   async screen(rulepacks, inputs, asOf, options = {}) {
@@ -287,10 +360,7 @@ export class KenriLocalClient {
       throw new TypeError('asOf must be a non-empty ISO date string.');
     }
 
-    const wasmOpts =
-      options.includeHints !== undefined
-        ? JSON.stringify({ include_hints: Boolean(options.includeHints) })
-        : undefined;
+    const wasmOpts = localOptions(options);
     const jurisdiction = typeof options.jurisdiction === 'string' ? options.jurisdiction : '';
 
     let screener = this._screener;
@@ -317,11 +387,7 @@ export class KenriLocalClient {
               wasmOpts,
             )
           : screener(JSON.stringify(rulepacks), jurisdiction, JSON.stringify(inputs), asOf);
-      const parsed = JSON.parse(raw);
-      if (parsed && !Array.isArray(parsed) && typeof parsed === 'object' && 'error' in parsed && parsed.error) {
-        throw new KenriWasmError(String(parsed.error));
-      }
-      return { data: parsed };
+      return { data: parseWasmResult(raw) };
     }
 
     const normalizedJurisdiction = jurisdiction.trim().toUpperCase();
@@ -337,11 +403,7 @@ export class KenriLocalClient {
         wasmOpts !== undefined
           ? evaluator(JSON.stringify(rulepack), inputsJson, asOf, wasmOpts)
           : evaluator(JSON.stringify(rulepack), inputsJson, asOf);
-      const decision = JSON.parse(raw);
-      if (decision && typeof decision === 'object' && 'error' in decision && decision.error) {
-        throw new KenriWasmError(String(decision.error));
-      }
-      return decision;
+      return parseWasmResult(raw);
     });
     return { data };
   }

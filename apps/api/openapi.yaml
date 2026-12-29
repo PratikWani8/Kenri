@@ -128,7 +128,13 @@ paths:
   /metrics:
     get:
       summary: Payload-free Prometheus metrics
-      security: []
+      description: >
+        Optional bearer authentication is enforced when `METRICS_AUTH_TOKEN` is set.
+        Omitted from the public server when `METRICS_DISABLED=true` or when `METRICS_ADDR`
+        configures a dedicated metrics listener.
+      security:
+        - {}
+        - bearerAuth: []
       responses:
         "200":
           description: Prometheus text exposition
@@ -136,6 +142,16 @@ paths:
             text/plain:
               schema:
                 type: string
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          description: Metrics endpoint disabled or moved to METRICS_ADDR
+          content:
+            text/plain:
+              schema:
+                type: string
+        "429":
+          $ref: "#/components/responses/RateLimitedResponse"
   /v1/evaluate:
     post:
       summary: Evaluate eligibility for a single scheme
@@ -254,6 +270,10 @@ paths:
         "504":
           $ref: "#/components/responses/ErrorResponse"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   schemas:
     Inputs:
       type: object

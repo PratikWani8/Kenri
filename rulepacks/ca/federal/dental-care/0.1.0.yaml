@@ -67,6 +67,11 @@ tests:
       income_below_limit: true
       tax_residency: true
     expect: eligible
+    expect_criteria:
+      private-coverage: true
+      tax-returns: true
+      income: true
+      tax-residency: true
   - name: Private coverage without an exception
     as_of: 2026-12-06
     given:
@@ -77,6 +82,11 @@ tests:
       income_below_limit: true
       tax_residency: true
     expect: ineligible
+    expect_criteria:
+      private-coverage: false
+      tax-returns: true
+      income: true
+      tax-residency: true
   - name: Adjusted income meets or exceeds the limit
     as_of: 2026-12-06
     given:
@@ -86,6 +96,11 @@ tests:
       income_below_limit: false
       tax_residency: true
     expect: ineligible
+    expect_criteria:
+      private-coverage: true
+      tax-returns: true
+      income: false
+      tax-residency: true
   - name: Tax filing answer left blank
     as_of: 2026-12-06
     given:
@@ -94,6 +109,12 @@ tests:
       income_below_limit: true
       tax_residency: true
     expect: needs_info
+    expect_missing: [tax_returns_filed]
+    expect_criteria:
+      private-coverage: true
+      tax-returns: unknown
+      income: true
+      tax-residency: true
   - name: Canadian tax residency condition fails
     as_of: 2026-12-06
     given:
@@ -103,6 +124,11 @@ tests:
       income_below_limit: true
       tax_residency: false
     expect: ineligible
+    expect_criteria:
+      private-coverage: true
+      tax-returns: true
+      income: true
+      tax-residency: false
 
   - name: Spouse coverage overrides the applicant pension exception
     as_of: 2026-12-06
@@ -114,6 +140,11 @@ tests:
       income_below_limit: true
       tax_residency: true
     expect: ineligible
+    expect_criteria:
+      private-coverage: false
+      tax-returns: true
+      income: true
+      tax-residency: true
   - name: One day before effective date is not in force
     as_of: 2026-12-05
     given:

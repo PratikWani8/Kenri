@@ -5,10 +5,12 @@ import { EligibilityReceiptPanel } from "./eligibility-receipt-panel";
 import { CliffEffectCurve } from "./cliff-effect-curve";
 import { EligibilityTimeline } from "./eligibility-timeline";
 import { ResultExplanation } from "./result-explanation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { displayDate, type Check } from "../../../lib/programs";
 import { ensureWasmEngine, evaluateWithWasm, type WasmDecision } from "../../../lib/wasm-engine";
-import { collectEligibilityAnswers, type EligibilityAnswer, type EligibilityInput } from "../../../lib/eligibility-answers";
+import {
+  collectEligibilityAnswers, enumControlKind, type EligibilityAnswer, type EligibilityInput,
+} from "../../../lib/eligibility-answers";
 import {
   analyzeWhatIfSensitivity,
   formatSensitivityValue,
@@ -65,6 +67,9 @@ export function EligibilityCheck({ vaultId, program, programTitle, programSource
   const [whatIfError, setWhatIfError] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
+  // Scope DOM ids to this instance so two checkers on one page cannot collide.
+  const idPrefix = useId();
+  const progressId = `${idPrefix}-answer-progress`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,13 +128,14 @@ export function EligibilityCheck({ vaultId, program, programTitle, programSource
     const field = form.elements.namedItem(id);
     if (!field) return;
     if (field instanceof RadioNodeList) {
-      const target = value === true ? "yes" : value === false ? "no" : "";
+      // bool radios use yes/no; enum radios use the answer string itself.
+      const target = value === true ? "yes" : value === false ? "no" : typeof value === "string" ? value : "";
       for (const el of Array.from(field)) {
         if (el instanceof HTMLInputElement) el.checked = el.value === target;
       }
       return;
     }
-    if (field instanceof HTMLInputElement) {
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
       field.value = value === undefined ? "" : String(value);
     }
   }
@@ -259,15 +265,15 @@ export function EligibilityCheck({ vaultId, program, programTitle, programSource
         </header>
         {published && !expired && (
           <div className="completion">
-            <label htmlFor="answer-progress">{answered} {t("checker.answered_of")} {published.rulepack.inputs.length} {t("checker.answered_suffix")}</label>
-            <progress id="answer-progress" max={published.rulepack.inputs.length} value={answered} />
+            <label htmlFor={progressId}>{answered} {t("checker.answered_of")} {published.rulepack.inputs.length} {t("checker.answered_suffix")}</label>
+            <progress id={progressId} max={published.rulepack.inputs.length} value={answered} />
           </div>
         )}
         <fieldset className="question-list" disabled={!published || expired}>
-          {published?.rulepack.inputs.map(({ id, type, currency }) => {
+          {published?.rulepack.inputs.map(({ id, type, currency, values }) => {
             const question = check.questions[id];
             if (!question) return null;
-            const hintId = question.hint ? `hint-${id}` : undefined;
+            const hintId = question.hint ? `${idPrefix}-hint-${id}` : undefined;
             if (type === "int" || type === "money") return (
               <label className="question numeric-question" key={id}>
                 {question.label}{type === "money" ? (currency ? ` (${currency}, ${t("checker.whole_units")})` : ` (${t("checker.whole_units")})`) : ""}
@@ -282,6 +288,32 @@ export function EligibilityCheck({ vaultId, program, programTitle, programSource
                 <input name={id} type="date" autoComplete="off" aria-describedby={hintId} />
               </label>
             );
+            if (type === "enum") {
+              if (!values?.length) return null;
+              const optionLabel = (value: string) => question.options?.[value] ?? value;
+              if (enumControlKind(values) === "select") return (
+                <label className="question" key={id}>
+                  {question.label}
+                  {question.hint && <small id={hintId}>{question.hint}</small>}
+                  <select name={id} defaultValue="" aria-describedby={hintId}>
+                    <option value="">{t("checker.not_sure")}</option>
+                    {values.map((value) => <option key={value} value={value}>{optionLabel(value)}</option>)}
+                  </select>
+                </label>
+              );
+              return (
+                <fieldset className="question" key={id} aria-describedby={hintId}>
+                  <legend>{question.label}</legend>
+                  {question.hint && <small id={hintId}>{question.hint}</small>}
+                  <div className="answer-options">
+                    {values.map((value) => (
+                      <label key={value}><input type="radio" name={id} value={value} /><span>{optionLabel(value)}</span></label>
+                    ))}
+                    <label><input type="radio" name={id} value="" /><span>{t("checker.not_sure")}</span></label>
+                  </div>
+                </fieldset>
+              );
+            }
             if (type !== "bool") return null;
             return (
               <fieldset className="question" key={id} aria-describedby={hintId}>

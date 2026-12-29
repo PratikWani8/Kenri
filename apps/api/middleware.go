@@ -508,6 +508,18 @@ func WrapWithMiddlewareOptions(
 	logWriter io.Writer,
 	trusted *TrustedProxies,
 ) http.Handler {
+	return wrapWithMiddleware(next, rl, m, logWriter, trusted, false, nil)
+}
+
+func wrapWithMiddleware(
+	next http.Handler,
+	rl *RateLimiter,
+	m *Metrics,
+	logWriter io.Writer,
+	trusted *TrustedProxies,
+	rateLimitMetrics bool,
+	routeMux *http.ServeMux,
+) http.Handler {
 	var logMu sync.Mutex
 
 	return http.HandlerFunc(
@@ -581,7 +593,7 @@ func WrapWithMiddlewareOptions(
 				}
 			}()
 
-			if rl != nil && !isRateLimitExempt(r.URL.Path) {
+			if rl != nil && !isRateLimitExempt(r.URL.Path, rateLimitMetrics) {
 				allowed, remaining, reset := rl.AllowWithInfo(clientIPForRequest(r, trusted))
 				recorder.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
 				recorder.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
@@ -591,7 +603,11 @@ func WrapWithMiddlewareOptions(
 						m.RateLimited.Add(1)
 					}
 					if r.Pattern == "" {
-						if mux, ok := next.(*http.ServeMux); ok {
+						mux := routeMux
+						if mux == nil {
+							mux, _ = next.(*http.ServeMux)
+						}
+						if mux != nil {
 							_, pattern := mux.Handler(r)
 							if pattern != "" {
 								r.Pattern = pattern
@@ -664,10 +680,12 @@ func (sr *statusRecorder) Write(data []byte) (int, error) {
 func (sr *statusRecorder) Unwrap() http.ResponseWriter {
 	return sr.ResponseWriter
 }
-func isRateLimitExempt(path string) bool {
+func isRateLimitExempt(path string, rateLimitMetrics bool) bool {
 	switch path {
-	case "/healthz", "/readyz", "/metrics":
+	case "/healthz", "/readyz":
 		return true
+	case "/metrics":
+		return !rateLimitMetrics
 	default:
 		return false
 	}

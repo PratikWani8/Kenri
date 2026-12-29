@@ -133,7 +133,33 @@ export type WasmScreener = (
   optionsJson?: string,
 ) => string;
 
+export type WasmSimulator = (
+  rulepackJson: string,
+  inputsJson: string,
+  from: string,
+  to: string,
+  step: string,
+) => string;
+
+export interface SimulationTransition {
+  date: string;
+  from_outcome: DecisionOutcome;
+  to_outcome: DecisionOutcome;
+}
+
+export interface Simulation {
+  from: string;
+  to: string;
+  step: string;
+  points: { as_of: string; outcome: DecisionOutcome }[];
+  transitions: SimulationTransition[];
+  cliffs: (SimulationTransition & { timing: 'retroactive' | 'upcoming'; kind: 'loss' | 'gain' })[];
+  retroactive_cliff_dates: string[];
+  upcoming_cliff_dates: string[];
+}
+
 export interface LocalEvaluateOptions {
+  provenances?: Record<string, string>;
   includeHints?: boolean;
 }
 
@@ -148,12 +174,16 @@ export interface KenriLocalClientOptions {
   evaluator?: WasmEvaluator;
   /** Optional batch WASM screener function (defaults to globalThis.kenriScreen when loaded). */
   screener?: WasmScreener;
+  /** Provide alongside a custom engine to enable local simulation. */
+  simulator?: WasmSimulator;
   /** Optional SHA-256 hex digest (with or without `sha256:` prefix) to verify the loaded WASM binary. */
   expectedSha256?: string;
 }
 
 export declare class KenriLocalClient {
   constructor(options?: KenriLocalClientOptions);
+  /** Inclusive date range. The engine defaults to daily steps when omitted. */
+  simulate(rulepack: JsonObject, inputs: Inputs, from: string, to: string, step?: string): Promise<{ data: Simulation }>;
   evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string, options?: LocalEvaluateOptions): Promise<EvaluateResponse>;
   screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: LocalScreenOptions): Promise<ScreenResponse>;
 }

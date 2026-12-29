@@ -3,6 +3,8 @@ export interface Question {
   hint?: string;
   min?: number;
   max?: number;
+  /** Optional display labels for `enum` answers, keyed by value. */
+  options?: Record<string, string>;
 }
 
 export interface Check {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,13 +26,16 @@ import (
 )
 
 const (
-	defaultTemplateRoot = "packages/form-templates"
-	defaultListenAddr   = ":8082"
-	defaultShutdownWait = 10 * time.Second
-	maxRequestBodyBytes = 1 << 20 // 1 MiB
-	maxTemplateBytes    = 2 << 20 // 2 MiB
-	authEnvVar          = "WORKER_PACKET_AUTH_TOKEN"
-	minAuthTokenBytes   = 32
+	defaultTemplateRoot   = "packages/form-templates"
+	defaultListenAddr     = ":8082"
+	defaultShutdownWait   = 10 * time.Second
+	maxRequestBodyBytes   = 1 << 20 // 1 MiB
+	maxTemplateBytes      = 2 << 20 // 2 MiB
+	authEnvVar            = "WORKER_PACKET_AUTH_TOKEN"
+	minAuthTokenBytes     = 32
+	metricsAuthEnvVar     = "METRICS_AUTH_TOKEN"
+	metricsAddrEnvVar     = "METRICS_ADDR"
+	metricsDisabledEnvVar = "METRICS_DISABLED"
 )
 
 var (
@@ -459,15 +464,24 @@ func authorizeBearer(expectedToken, header string) bool {
 	if expectedToken == "" {
 		return false
 	}
-	const prefix = "Bearer "
-	if !strings.HasPrefix(header, prefix) {
+	scheme, rest, ok := strings.Cut(header, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return false
 	}
-	provided := strings.TrimPrefix(header, prefix)
-	if provided == "" {
+	provided := strings.TrimLeft(rest, " ")
+	if provided == "" || strings.ContainsAny(provided, " \t") {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(expectedToken)) == 1
+	gotHash := sha256.Sum256([]byte(provided))
+	wantHash := sha256.Sum256([]byte(expectedToken))
+	return subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) == 1
+}
+
+func parseMetricsAuthToken(raw string) (string, error) {
+	if raw != "" && strings.TrimSpace(raw) == "" {
+		return "", fmt.Errorf("%s must not be whitespace-only", metricsAuthEnvVar)
+	}
+	return strings.TrimSpace(raw), nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -500,10 +514,12 @@ func isJSONContentType(header string) bool {
 
 // WorkerConfig configures the worker HTTP handler.
 type WorkerConfig struct {
-	AuthToken string
-	Index     *TemplateIndex
-	IndexErr  error
-	Metrics   *WorkerMetrics
+	AuthToken        string
+	MetricsAuthToken string
+	MetricsDisabled  bool
+	Index            *TemplateIndex
+	IndexErr         error
+	Metrics          *WorkerMetrics
 	// LogWriter receives one payload-free access log line per request.
 	// Nil disables access logging; panic recovery is always on.
 	LogWriter io.Writer
@@ -555,16 +571,9 @@ func NewMuxWithConfig(cfg WorkerConfig) http.Handler {
 		})
 	})
 
-	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(metrics.Render()))
-	})
+	if !cfg.MetricsDisabled {
+		mux.HandleFunc("/metrics", newMetricsHandler(metrics, strings.TrimSpace(cfg.MetricsAuthToken)))
+	}
 
 	mux.HandleFunc("/v1/render", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -658,6 +667,74 @@ func runCLI(templateRoot string, in io.Reader, out io.Writer) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(resp)
+}
+
+func parseBoolEnv(name, raw string) (bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s value %q: expected boolean", name, trimmed)
+	}
+	return v, nil
+}
+
+func newMetricsHandler(metrics *WorkerMetrics, authToken string) http.HandlerFunc {
+	if metrics == nil {
+		metrics = &WorkerMetrics{}
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			return
+		}
+		if authToken != "" && !authorizeBearer(authToken, r.Header.Get("Authorization")) {
+			metrics.AuthFailures.Add(1)
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid authorization token")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(metrics.Render()))
+	}
+}
+
+func newMetricsServer(addr string, metrics *WorkerMetrics, authToken string, logWriter io.Writer) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", newMetricsHandler(metrics, strings.TrimSpace(authToken)))
+	return newServer(addr, withRecoveryAndAccessLog(mux, metrics, logWriter))
+}
+
+// serveAll runs all servers until ctx is cancelled or any server fails,
+// shutting down siblings cleanly on error.
+func serveAll(ctx context.Context, shutdownWait time.Duration, servers ...*http.Server) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errCh := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func(s *http.Server) {
+			err := serve(runCtx, s, shutdownWait)
+			if err != nil {
+				cancel()
+			}
+			errCh <- err
+		}(srv)
+	}
+	var firstErr error
+	for range servers {
+		if err := <-errCh; err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func newServer(addr string, handler http.Handler) *http.Server {
@@ -754,17 +831,31 @@ func main() {
 		log.Fatal(err)
 	}
 
+	metricsDisabled, err := parseBoolEnv(metricsDisabledEnvVar, os.Getenv(metricsDisabledEnvVar))
+	if err != nil {
+		log.Fatal(err)
+	}
+	metricsAuthToken, err := parseMetricsAuthToken(os.Getenv(metricsAuthEnvVar))
+	if err != nil {
+		log.Fatal(err)
+	}
+	metricsAddr := strings.TrimSpace(os.Getenv(metricsAddrEnvVar))
+	publicMetricsDisabled := metricsDisabled || metricsAddr != ""
+
 	idx, idxErr := BuildTemplateIndex(*templateRoot)
 	if idxErr != nil {
 		log.Printf("template index initialization failed: %v", idxErr)
 	}
 
+	metrics := &WorkerMetrics{}
 	mux := NewMuxWithConfig(WorkerConfig{
-		AuthToken: authToken,
-		Index:     idx,
-		IndexErr:  idxErr,
-		Metrics:   &WorkerMetrics{},
-		LogWriter: os.Stderr,
+		AuthToken:        authToken,
+		MetricsAuthToken: metricsAuthToken,
+		MetricsDisabled:  publicMetricsDisabled,
+		Index:            idx,
+		IndexErr:         idxErr,
+		Metrics:          metrics,
+		LogWriter:        os.Stderr,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -777,7 +868,13 @@ func main() {
 
 	srv := newServer(*addr, mux)
 	log.Printf("worker-packet listening on %s", srv.Addr)
-	err = serve(ctx, srv, defaultShutdownWait)
+	if !metricsDisabled && metricsAddr != "" {
+		metricsSrv := newMetricsServer(metricsAddr, metrics, metricsAuthToken, os.Stderr)
+		log.Printf("worker-packet metrics listening on %s", metricsAddr)
+		err = serveAll(ctx, defaultShutdownWait, srv, metricsSrv)
+	} else {
+		err = serve(ctx, srv, defaultShutdownWait)
+	}
 	stop()
 	signal.Stop(reloadCh)
 	<-reloadDone

@@ -293,8 +293,12 @@ func simulationDates(rp *Rulepack, from, to string, step simStep) ([]string, err
 				add(pv.From)
 			}
 			if pv.To != "" {
-				add(pv.To)
-				if next, err := addDays(pv.To, 1); err == nil {
+				end := pv.To
+				if y, m, d, err := parseUnpaddedDate(end); err == nil {
+					end = fmt.Sprintf("%04d-%02d-%02d", y, m, d)
+				}
+				add(end)
+				if next, err := addDays(end, 1); err == nil {
 					add(next)
 				}
 			}

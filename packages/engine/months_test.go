@@ -83,3 +83,26 @@ func TestMonthsBetweenEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestParseISODateStrictFormat(t *testing.T) {
+	valid := []string{"2026-06-01", "2024-02-29", "0001-01-01", "9999-12-31"}
+	for _, s := range valid {
+		if _, _, _, err := parseISODate(s); err != nil {
+			t.Errorf("parseISODate(%q): unexpected error: %v", s, err)
+		}
+	}
+
+	invalid := []string{
+		"2026-6-1",
+		"0000-01-01",
+		"10000-01-01",
+		"+026-06-01",
+		"2026-06-01T10:00:00Z",
+		"2025-02-29",
+	}
+	for _, s := range invalid {
+		if _, _, _, err := parseISODate(s); err == nil {
+			t.Errorf("parseISODate(%q): expected an error", s)
+		}
+	}
+}

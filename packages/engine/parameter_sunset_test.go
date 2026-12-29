@@ -163,3 +163,17 @@ func TestResolveParameterValueComparesUnpaddedSunsetByCalendar(t *testing.T) {
 		t.Fatalf("unpadded sunset must end after 30 June, got %v ok=%v", got, ok)
 	}
 }
+
+func TestSimulationDatesKeepsUnpaddedSunsetBoundary(t *testing.T) {
+	rp := sunsetRulepack("2026-6-30")
+	dates, err := simulationDates(rp, "2026-06-01", "2026-08-01", simStep{unit: "month", count: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dates {
+		if d == "2026-07-01" {
+			return
+		}
+	}
+	t.Fatalf("expected 2026-07-01 after the sunset, got %v", dates)
+}

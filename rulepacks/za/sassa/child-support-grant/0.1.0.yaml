@@ -104,6 +104,17 @@ tests:
       caregiver_not_paid_to_look_after_child: true
       within_six_child_limit: true
     expect: needs_info
+    expect_missing: [income_within_means_test]
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: unknown
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Unpaid-care answer missing
     as_of: 2026-12-16
     given:
@@ -116,6 +127,17 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: needs_info
+    expect_missing: [caregiver_not_paid_to_look_after_child]
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: unknown
+      residence: true
+      child-limit: true
   - name: Not the primary caregiver
     as_of: 2026-12-16
     given:
@@ -129,6 +151,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: false
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Child is 18 or older
     as_of: 2026-12-16
     given:
@@ -142,6 +174,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: false
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: No qualifying citizenship or residence status
     as_of: 2026-12-16
     given:
@@ -155,6 +197,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: false
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Caregiver or child lives outside South Africa
     as_of: 2026-12-16
     given:
@@ -168,6 +220,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: false
+      child-limit: true
   - name: Child is cared for in a state institution
     as_of: 2026-12-16
     given:
@@ -181,6 +243,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: false
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Child does not live with the caregiver
     as_of: 2026-12-16
     given:
@@ -194,6 +266,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: false
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Caregiver is paid to look after the child
     as_of: 2026-12-16
     given:
@@ -207,6 +289,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: false
+      residence: true
+      child-limit: true
   - name: Seventh child who is not biological or legally adopted
     as_of: 2026-12-16
     given:
@@ -220,6 +312,16 @@ tests:
       within_six_child_limit: false
       income_within_means_test: true
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: true
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: false
   - name: Income above the means test
     as_of: 2026-12-16
     given:
@@ -233,6 +335,16 @@ tests:
       within_six_child_limit: true
       income_within_means_test: false
     expect: ineligible
+    expect_criteria:
+      caregiver: true
+      caregiver-status: true
+      means-test: false
+      child-age: true
+      not-in-institution: true
+      lives-with-caregiver: true
+      unpaid-caregiver: true
+      residence: true
+      child-limit: true
   - name: Before the current recorded rule version
     as_of: 2026-12-15
     given:

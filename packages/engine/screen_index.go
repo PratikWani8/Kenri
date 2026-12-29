@@ -232,3 +232,57 @@ func ScreenExplicitList(
 
 	return out, nil
 }
+// BuildSchemeIndexCompiled is BuildSchemeIndex for rulepacks that are
+// already compiled (e.g. from the wasmbridge cache): the index reuses those
+// compilations instead of compiling each rulepack again on Screen. Nil
+// entries and entries without a rulepack are skipped.
+func BuildSchemeIndexCompiled(compiled []*CompiledRulepack) *SchemeIndex {
+	idx := &SchemeIndex{
+		ByJurisdiction: make(map[string][]*Rulepack),
+		compiled:       make(map[*Rulepack]*CompiledRulepack, len(compiled)),
+	}
+	for _, c := range compiled {
+		if c == nil || c.rp == nil {
+			continue
+		}
+		jurisdiction := normalizeJurisdiction(c.rp.Jurisdiction)
+		idx.ByJurisdiction[jurisdiction] = append(idx.ByJurisdiction[jurisdiction], c.rp)
+		idx.compiled[c.rp] = c
+	}
+	return idx
+}
+
+// ScreenExplicitCompiledList is ScreenExplicitList for rulepacks that are
+// already compiled: caller order, normalized jurisdiction filtering and
+// explicit non-reserved inputs are preserved, without re-compiling.
+func ScreenExplicitCompiledList(
+	compiled []*CompiledRulepack,
+	jurisdiction string,
+	in Inputs,
+	asOf string,
+	opt Options,
+) ([]Decision, error) {
+	want := normalizeJurisdiction(jurisdiction)
+	out := make([]Decision, 0, len(compiled))
+	for _, c := range compiled {
+		if c == nil || c.rp == nil {
+			continue
+		}
+		if want != "" && normalizeJurisdiction(c.rp.Jurisdiction) != want {
+			continue
+		}
+		dec, err := c.Evaluate(explicitScreenInputs(c.rp, in), asOf, opt)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dec)
+	}
+	return out, nil
+}
+// EvaluateExplicit evaluates a compiled rulepack with only the caller's
+// explicit non-reserved inputs, as explicit screening does. It lets callers
+// that cache compilations (wasmbridge) compile and evaluate one pack at a
+// time, preserving first-error order.
+func (c *CompiledRulepack) EvaluateExplicit(in Inputs, asOf string, opt Options) (Decision, error) {
+	return c.Evaluate(explicitScreenInputs(c.rp, in), asOf, opt)
+}

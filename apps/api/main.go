@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,11 +28,14 @@ import (
 )
 
 const (
-	maxBodyBytes         = 1 << 20 // 1 MB
-	defaultWorkerTimeout = 5 * time.Second
-	workerAuthEnvVar     = "WORKER_PACKET_AUTH_TOKEN"
-	workerURLEnvVar      = "PACKET_WORKER_URL"
-	workerTimeoutEnvVar  = "PACKET_WORKER_TIMEOUT"
+	maxBodyBytes          = 1 << 20 // 1 MB
+	defaultWorkerTimeout  = 5 * time.Second
+	workerAuthEnvVar      = "WORKER_PACKET_AUTH_TOKEN"
+	workerURLEnvVar       = "PACKET_WORKER_URL"
+	workerTimeoutEnvVar   = "PACKET_WORKER_TIMEOUT"
+	metricsAuthEnvVar     = "METRICS_AUTH_TOKEN"
+	metricsAddrEnvVar     = "METRICS_ADDR"
+	metricsDisabledEnvVar = "METRICS_DISABLED"
 )
 
 // PacketWorkerConfig configures forwarding from POST /v1/packets to worker-packet.
@@ -43,9 +48,11 @@ type PacketWorkerConfig struct {
 
 // APIConfig groups optional dependencies for NewMuxWithConfig.
 type APIConfig struct {
-	CatalogRoot string
-	Metrics     *Metrics
-	Worker      PacketWorkerConfig
+	CatalogRoot      string
+	Metrics          *Metrics
+	MetricsAuthToken string
+	MetricsDisabled  bool
+	Worker           PacketWorkerConfig
 }
 
 type SchemeEntry struct {
@@ -323,12 +330,9 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "schemes": len(catalog)})
 	})
 
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		setSecurityHeaders(w)
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(metrics.Render()))
-	})
+	if !cfg.MetricsDisabled {
+		mux.HandleFunc("GET /metrics", newMetricsHandler(metrics, strings.TrimSpace(cfg.MetricsAuthToken)))
+	}
 
 	mux.HandleFunc("GET /v1/schemes", func(w http.ResponseWriter, r *http.Request) {
 		if catalogErr != nil {
@@ -758,6 +762,108 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 	return mux
 }
 
+// authorizeBearer checks Authorization: Bearer <token> in constant time
+// (case-insensitive scheme and one or more ASCII space separators per RFC 6750/9110).
+// Hashing both inputs prevents leaking token length through early exit.
+func authorizeBearer(expectedToken, header string) bool {
+	if expectedToken == "" {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(header, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return false
+	}
+	provided := strings.TrimLeft(rest, " ")
+	if provided == "" || strings.ContainsAny(provided, " \t") {
+		return false
+	}
+	gotHash := sha256.Sum256([]byte(provided))
+	wantHash := sha256.Sum256([]byte(expectedToken))
+	return subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) == 1
+}
+
+func parseMetricsAuthToken(raw string) (string, error) {
+	if raw != "" && strings.TrimSpace(raw) == "" {
+		return "", fmt.Errorf("%s must not be whitespace-only", metricsAuthEnvVar)
+	}
+	return strings.TrimSpace(raw), nil
+}
+
+func parseBoolEnv(name, raw string) (bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s value %q: expected boolean", name, trimmed)
+	}
+	return v, nil
+}
+
+func newMetricsHandler(metrics *Metrics, authToken string) http.HandlerFunc {
+	if metrics == nil {
+		metrics = &Metrics{}
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if authToken != "" && !authorizeBearer(authToken, r.Header.Get("Authorization")) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid authorization token")
+			return
+		}
+		setSecurityHeaders(w)
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(metrics.Render()))
+	}
+}
+
+func newMetricsServer(addr string, metrics *Metrics, authToken string, rl *RateLimiter, logWriter io.Writer) *http.Server {
+	if metrics == nil {
+		metrics = &Metrics{}
+	}
+	token := strings.TrimSpace(authToken)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", newMetricsHandler(metrics, token))
+	var metricsRL *RateLimiter
+	if token != "" {
+		metricsRL = rl
+	}
+	handler := WithCORSHeaders(
+		wrapWithMiddleware(mux, metricsRL, metrics, logWriter, nil, token != "", mux),
+		nil,
+	)
+	return newServer(addr, handler)
+}
+
+// serveAll runs all servers until ctx is cancelled or any server fails,
+// shutting down siblings cleanly on error.
+func serveAll(ctx context.Context, servers ...*http.Server) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errCh := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func(s *http.Server) {
+			err := serve(runCtx, s)
+			if err != nil {
+				cancel()
+			}
+			errCh <- err
+		}(srv)
+	}
+	var firstErr error
+	for range servers {
+		if err := <-errCh; err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 // newServer builds the HTTP server with bounded timeouts so slow or
 // stalled clients cannot hold connections open indefinitely.
 func newServer(addr string, handler http.Handler) *http.Server {
@@ -786,6 +892,7 @@ func serve(ctx context.Context, srv *http.Server) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
 			return err
 		}
 		if err := <-errCh; err != http.ErrServerClosed {
@@ -814,15 +921,36 @@ func main() {
 		log.Fatal(err)
 	}
 
+	metricsDisabled, err := parseBoolEnv(metricsDisabledEnvVar, os.Getenv(metricsDisabledEnvVar))
+	if err != nil {
+		log.Fatal(err)
+	}
+	metricsAuthToken, err := parseMetricsAuthToken(os.Getenv(metricsAuthEnvVar))
+	if err != nil {
+		log.Fatal(err)
+	}
+	metricsAddr := strings.TrimSpace(os.Getenv(metricsAddrEnvVar))
+	publicMetricsDisabled := metricsDisabled || metricsAddr != ""
+
 	metrics := &Metrics{}
 	limiter := NewRateLimiter(60)
+	mux := NewMuxWithConfig(APIConfig{
+		CatalogRoot:      *catalogFlag,
+		Metrics:          metrics,
+		MetricsAuthToken: metricsAuthToken,
+		MetricsDisabled:  publicMetricsDisabled,
+		Worker:           workerConfigFromEnv(),
+	})
+	routeMux, _ := mux.(*http.ServeMux)
 	handler := WithCORSHeaders(
-		WrapWithMiddlewareOptions(
-			WithCORSPreflight(NewMuxWithMetrics(metrics, *catalogFlag), corsOrigins),
+		wrapWithMiddleware(
+			WithCORSPreflight(mux, corsOrigins),
 			limiter,
 			metrics,
 			os.Stdout,
 			trusted,
+			publicMetricsDisabled || metricsAuthToken != "",
+			routeMux,
 		),
 		corsOrigins,
 	)
@@ -830,8 +958,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	srv := newServer(addr, handler)
 	log.Printf("kenri-api listening on %s (stateless, zero body logging)", addr)
-	if err := serve(ctx, newServer(addr, handler)); err != nil {
+	if !metricsDisabled && metricsAddr != "" {
+		metricsSrv := newMetricsServer(metricsAddr, metrics, metricsAuthToken, NewRateLimiter(60), os.Stdout)
+		log.Printf("kenri-api metrics listening on %s", metricsAddr)
+		if err := serveAll(ctx, srv, metricsSrv); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := serve(ctx, srv); err != nil {
 		log.Fatal(err)
 	}
 }

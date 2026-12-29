@@ -1,9 +1,18 @@
-export type EligibilityInputType = "bool" | "int" | "money" | "date";
+export type EligibilityInputType = "bool" | "int" | "money" | "date" | "enum";
 
 export interface EligibilityInput {
   id: string;
   type: EligibilityInputType;
   currency?: string;
+  /** Allowed answers for an `enum` input, in rulepack order. */
+  values?: string[];
+}
+
+/** Enum inputs with this many options or fewer render as a radio group; more use a select. */
+export const ENUM_RADIO_MAX_OPTIONS = 4;
+
+export function enumControlKind(values: readonly string[]): "radio" | "select" {
+  return values.length <= ENUM_RADIO_MAX_OPTIONS ? "radio" : "select";
 }
 
 export type EligibilityAnswer = boolean | number | string;
@@ -61,6 +70,7 @@ export function isValidEligibilityDate(value: unknown): value is string {
  *            rulepack money parameters are written (no silent
  *            truncation of a decimal amount)
  * - date  -> "YYYY-MM-DD" string, validated as a real calendar date
+ * - enum  -> one of the input's `values`, passed through as a string
  *
  * Blank answers are omitted so the engine can report them as missing.
  * A present-but-invalid numeric or date answer throws instead of being
@@ -74,7 +84,7 @@ export function collectEligibilityAnswers(
 ): Record<string, EligibilityAnswer> {
   const answers: Record<string, EligibilityAnswer> = {};
 
-  for (const { id, type } of inputs) {
+  for (const { id, type, values } of inputs) {
     const value = getValue(id);
     if (typeof value !== "string" || !value.trim()) continue;
     const trimmed = value.trim();
@@ -88,6 +98,14 @@ export function collectEligibilityAnswers(
     if (type === "date") {
       if (!isValidEligibilityDate(trimmed)) {
         throw new Error(`Please enter a valid date for ${id}.`);
+      }
+      answers[id] = trimmed;
+      continue;
+    }
+
+    if (type === "enum") {
+      if (!values?.includes(trimmed)) {
+        throw new Error(`Please choose one of the listed options for ${id}.`);
       }
       answers[id] = trimmed;
       continue;

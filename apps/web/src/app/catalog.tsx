@@ -18,6 +18,7 @@ import { CategoryIcon, Icon } from "./ui-icon";
 import { useI18n } from "./locale-provider";
 import { classifyFreshness, resolveReviewDate } from "../lib/freshness";
 import { groupRegions } from "../lib/region-search";
+import { loadMoreLabelKey, shouldShowPaginationSummary } from "../lib/catalog-pagination";
 import {
   mergeBundlePrograms,
   searchBundlePrograms,
@@ -455,7 +456,11 @@ setFacets(page.facets);
                 );
               })}
             </ul>
-            {!loading && !cloudError && totalCount > pageSize && (
+            {!loading && !cloudError && shouldShowPaginationSummary({
+              shown: results.length,
+              total: totalCount,
+              hasMore: Boolean(result?.has_more),
+            }) && (
   <div className="more-results">
     <p>
       {t("catalog.showing_summary")
@@ -477,9 +482,7 @@ setFacets(page.facets);
         disabled={loadingMore}
         onClick={() => void loadMore()}
       >
-        {loadingMore
-          ? t("catalog.loading_more")
-          : t("catalog.load_more")}
+        {t(loadMoreLabelKey({ loadingMore, moreError }))}
 
         <Icon name="down" />
       </button>

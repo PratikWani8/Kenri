@@ -49,12 +49,18 @@ tests:
       age: 75
       receives_pension_credit: true
     expect: eligible
+    expect_criteria:
+      minimum-age: true
+      pension-credit: true
   - name: age 74 can apply early but does not meet the age rule for free coverage
     as_of: 2026-12-06
     given:
       age: 74
       receives_pension_credit: true
     expect: ineligible
+    expect_criteria:
+      minimum-age: false
+      pension-credit: true
   - name: Pension Credit from a partner at the same address qualifies
     as_of: 2026-12-06
     given:
@@ -62,6 +68,9 @@ tests:
       receives_pension_credit: false
       partner_receives_pension_credit: true
     expect: eligible
+    expect_criteria:
+      minimum-age: true
+      pension-credit: true
   - name: neither person receives Pension Credit
     as_of: 2026-12-06
     given:
@@ -69,12 +78,19 @@ tests:
       receives_pension_credit: false
       partner_receives_pension_credit: false
     expect: ineligible
+    expect_criteria:
+      minimum-age: true
+      pension-credit: false
   - name: an unknown partner answer can still change the result
     as_of: 2026-12-06
     given:
       age: 82
       receives_pension_credit: false
     expect: needs_info
+    expect_missing: [partner_receives_pension_credit]
+    expect_criteria:
+      minimum-age: true
+      pension-credit: unknown
   - name: dates before the recorded guidance are outside this version
     as_of: 2026-12-05
     given:

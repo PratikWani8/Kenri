@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,6 +157,180 @@ func TestHealthReadyMetricsEndpoints(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 for unready /readyz, got %d", rec.Code)
 	}
+}
+
+func TestMetricsAuthDisabledAndDedicatedServer(t *testing.T) {
+	const metricsSecret = "worker-metrics-secret"
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sample.json"), `{"scheme_id":"s1","version":"1.0.0","fields":{}}`)
+	idx, err := BuildTemplateIndex(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("auth token rejects missing/invalid and allows matching bearer", func(t *testing.T) {
+		metrics := &WorkerMetrics{}
+		metrics.RenderRequests.Add(5)
+		mux := NewMuxWithConfig(WorkerConfig{
+			AuthToken:        testWorkerToken,
+			MetricsAuthToken: metricsSecret,
+			Index:            idx,
+			Metrics:          metrics,
+		})
+
+		for _, auth := range []string{"", "Basic abc", "Bearer wrong", "Bearer " + testWorkerToken, "Bearer ", "Bearer " + metricsSecret + " extra", "Bearer\t" + metricsSecret} {
+			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("auth %q: status = %d, want 401", auth, rec.Code)
+			}
+			if rec.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Fatalf("auth %q: missing WWW-Authenticate: Bearer", auth)
+			}
+			if strings.Contains(rec.Body.String(), "kenri_worker_render_requests_total") || strings.Contains(rec.Body.String(), metricsSecret) {
+				t.Fatalf("auth %q: leaked metrics or secret: %s", auth, rec.Body.String())
+			}
+		}
+		if got := metrics.AuthFailures.Load(); got != 7 {
+			t.Fatalf("AuthFailures = %d, want 7", got)
+		}
+
+		for _, auth := range []string{"Bearer " + metricsSecret, "bearer " + metricsSecret, "BEARER   " + metricsSecret} {
+			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			req.Header.Set("Authorization", auth)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "kenri_worker_render_requests_total 5") {
+				t.Fatalf("authorized /metrics (%q): status=%d body=%s", auth, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("disabled omits /metrics route on public mux", func(t *testing.T) {
+		mux := NewMuxWithConfig(WorkerConfig{
+			AuthToken:       testWorkerToken,
+			MetricsDisabled: true,
+			Index:           idx,
+			Metrics:         &WorkerMetrics{},
+		})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("disabled /metrics: status = %d, want 404", rec.Code)
+		}
+	})
+
+	t.Run("dedicated metrics server enforces auth and method", func(t *testing.T) {
+		metrics := &WorkerMetrics{}
+		metrics.RenderRequests.Add(9)
+		srv := newMetricsServer(":0", metrics, metricsSecret, nil)
+		ts := httptest.NewServer(srv.Handler)
+		defer ts.Close()
+
+		resp, err := ts.Client().Get(ts.URL + "/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("dedicated /metrics unauth status = %d, want 401", resp.StatusCode)
+		}
+
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/metrics", nil)
+		req.Header.Set("Authorization", "Bearer "+metricsSecret)
+		resp, err = ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("dedicated POST /metrics status = %d, want 405", resp.StatusCode)
+		}
+
+		req, _ = http.NewRequest(http.MethodGet, ts.URL+"/metrics", nil)
+		req.Header.Set("Authorization", "Bearer "+metricsSecret)
+		resp, err = ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("dedicated /metrics auth status = %d, want 200", resp.StatusCode)
+		}
+		if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("dedicated /metrics missing security headers: %v", resp.Header)
+		}
+
+		// Public worker routes must not be served on the dedicated metrics listener.
+		resp, err = ts.Client().Get(ts.URL + "/v1/render")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("dedicated /v1/render status = %d, want 404", resp.StatusCode)
+		}
+	})
+
+	t.Run("parseMetricsAuthToken rejects whitespace-only values", func(t *testing.T) {
+		for _, tc := range []struct {
+			raw     string
+			want    string
+			wantErr bool
+		}{
+			{"", "", false},
+			{"  " + metricsSecret + " ", metricsSecret, false},
+			{"   ", "", true},
+			{"\n\t", "", true},
+		} {
+			got, err := parseMetricsAuthToken(tc.raw)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Errorf("parseMetricsAuthToken(%q) = (%q, %v), want (%q, err=%v)", tc.raw, got, err, tc.want, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("parseBoolEnv validates METRICS_DISABLED values", func(t *testing.T) {
+		for _, tc := range []struct {
+			raw     string
+			want    bool
+			wantErr bool
+		}{
+			{"", false, false},
+			{"  true ", true, false},
+			{"1", true, false},
+			{"false", false, false},
+			{"0", false, false},
+			{"tru", false, true},
+		} {
+			got, err := parseBoolEnv("METRICS_DISABLED", tc.raw)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Errorf("parseBoolEnv(%q) = (%v, %v), want (%v, err=%v)", tc.raw, got, err, tc.want, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("serveAll shuts down sibling server on bind failure", func(t *testing.T) {
+		occupied, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer occupied.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err = serveAll(ctx, 2*time.Second, newServer("127.0.0.1:0", http.NotFoundHandler()), newServer(occupied.Addr().String(), http.NotFoundHandler()))
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatalf("expected EADDRINUSE from serveAll, got %v", err)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("serveAll waited for parent deadline instead of cancelling sibling: %v", ctx.Err())
+		}
+	})
 }
 
 func TestRenderEndpointAndAuth(t *testing.T) {
