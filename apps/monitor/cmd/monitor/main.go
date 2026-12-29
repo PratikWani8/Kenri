@@ -100,6 +100,23 @@ func runWithContext(
 		fetcher = monitor.NewFetcher(hosts)
 	}
 
+	var state *monitor.WatchState
+	trimmedStatePath := strings.TrimSpace(*statePath)
+	if *live && trimmedStatePath != "" {
+		state, err = monitor.LoadWatchState(trimmedStatePath)
+		if err != nil {
+			fmt.Fprintf(stderr, "load watch state: %v\n", err)
+			return 1
+		}
+		if seeder, ok := fetcher.(interface {
+			SeedValidators(string, string, string, string)
+		}); ok {
+			for u, entry := range state.Entries {
+				seeder.SeedValidators(u, entry.ETag, entry.LastModified, entry.Digest)
+			}
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
 	defer cancel()
 
