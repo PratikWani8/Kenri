@@ -353,6 +353,9 @@ func Lint(doc *Document) []string {
 			errs = append(errs, fmt.Sprintf("duplicate input id %q", in.ID))
 		}
 		seenInputs[in.ID] = true
+		if !isSupportedType(in.Type) {
+			errs = append(errs, fmt.Sprintf("input %q has invalid type %q", in.ID, in.Type))
+		}
 	}
 	declared := map[string]bool{"as_of": true, "true": true, "false": true, "and": true, "or": true, "not": true, "in": true,
 		"years_between": true, "months_between": true, "between": true, "min": true, "max": true, "is_set": true,
@@ -367,7 +370,15 @@ func Lint(doc *Document) []string {
 		}
 	}
 	nonDraft := rp.Status != "draft"
+	seenParams := map[string]bool{}
 	for _, p := range rp.Parameters {
+		if seenParams[p.ID] {
+			errs = append(errs, fmt.Sprintf("duplicate parameter id %q", p.ID))
+		}
+		seenParams[p.ID] = true
+		if p.Type != "" && !isSupportedType(p.Type) {
+			errs = append(errs, fmt.Sprintf("parameter %q has invalid type %q", p.ID, p.Type))
+		}
 		declared[p.ID] = true
 		for i, pv := range p.Values {
 			fromOK := pv.From == "" || isISODate(pv.From)
@@ -387,13 +398,17 @@ func Lint(doc *Document) []string {
 			errs = append(errs, fmt.Sprintf("non-draft parameter %q references unknown source %q", p.ID, p.Source))
 		}
 	}
+	// Pre-populate all derived IDs so forward references between derived
+	// expressions are allowed during lint.
+	for _, d := range rp.Derived {
+		declared[d.ID] = true
+	}
 	for _, d := range rp.Derived {
 		for _, id := range extractIdentifiers(d.Expr) {
-			if !declared[id] {
+			if id == d.ID || !declared[id] {
 				errs = append(errs, fmt.Sprintf("derived %q references unknown identifier %q", d.ID, id))
 			}
 		}
-		declared[d.ID] = true
 	}
 	seenCrit := map[string]bool{}
 	for _, c := range rp.Criteria {
@@ -430,6 +445,14 @@ func Lint(doc *Document) []string {
 		errs = append(errs, fmt.Sprintf("compile: %v", err))
 	}
 	return errs
+}
+
+func isSupportedType(t string) bool {
+	switch t {
+	case "bool", "int", "decimal", "money", "date", "enum", "string":
+		return true
+	}
+	return strings.HasPrefix(t, "list<") && strings.HasSuffix(t, ">")
 }
 
 func sourceLabel(s SourceMetadata, i int) string {
