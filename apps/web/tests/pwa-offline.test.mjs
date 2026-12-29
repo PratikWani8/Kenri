@@ -398,3 +398,71 @@ test('catalog cache helpers tolerate blocked localStorage and quota errors', () 
     assert.ok(storage.values.has(catalogCacheKey({ query: 'quota' })));
   });
 });
+
+test('offline navigation fallback returns self-contained styled HTML with Retry and homepage link', async () => {
+  const worker = createWorker(async () => {
+    throw new Error('offline');
+  });
+  const event = createEvent({
+    url: `${worker.origin}/missing-page`,
+    method: 'GET',
+    mode: 'navigate',
+  });
+  worker.handlers.get('fetch')(event);
+  const response = await event.responsePromise;
+  const html = await response.text();
+  await Promise.all(event.lifetimePromises);
+
+  assert.equal(response.status, 503);
+  assert.match(response.headers.get('Content-Type') ?? '', /^text\/html;\s*charset=utf-8$/i);
+  assert.match(html, /<!doctype html>/i);
+  assert.match(html, /offline/i);
+  assert.match(html, /<button[^>]*onclick="window\.location\.reload\(\)"[^>]*>Retry<\/button>/i);
+  assert.match(html, /<a[^>]*href="\/"[^>]*>/i);
+  assert.ok(!/<link\b/i.test(html), 'offline HTML must not reference external stylesheets or fonts');
+  assert.ok(!/<script\b[^>]*src=/i.test(html), 'offline HTML must not load external scripts');
+  assert.ok(!/<img\b/i.test(html), 'offline HTML must not depend on external images');
+});
+
+test('catalog cache evicts least recently used entry and keeps frequently accessed entries', async () => {
+  const worker = createWorker(async (_req) => new Response('ok', { status: 200 }));
+  const makeRequest = (query) =>
+    new Request(`${worker.origin}/workspace-api/rest/v1/workspace_live_programs?q=${query}`);
+
+  // Fill cache to the 20-entry limit (q=0 .. q=19).
+  for (let i = 0; i < 20; i += 1) {
+    const ev = createEvent(makeRequest(i));
+    worker.handlers.get('fetch')(ev);
+    await ev.responsePromise;
+    await Promise.all(ev.lifetimePromises);
+  }
+  const store = worker.stores.get('kenri-catalog-v2');
+  assert.equal(store.size, 20);
+
+  // Access q=0 so it becomes the most recently used entry.
+  const touchEv = createEvent(makeRequest(0));
+  worker.handlers.get('fetch')(touchEv);
+  const touched = await touchEv.responsePromise;
+  assert.equal(touched.headers.get('X-Kenri-Cache'), 'hit');
+  await Promise.all(touchEv.lifetimePromises);
+
+  // Add q=20 — q=1 (now LRU) should be evicted while q=0 survives.
+  const addEv = createEvent(makeRequest(20));
+  worker.handlers.get('fetch')(addEv);
+  await addEv.responsePromise;
+  await Promise.all(addEv.lifetimePromises);
+
+  assert.equal(store.size, 20);
+  assert.ok(store.has(`${worker.origin}/workspace-api/rest/v1/workspace_live_programs?q=0`));
+  assert.ok(!store.has(`${worker.origin}/workspace-api/rest/v1/workspace_live_programs?q=1`));
+  assert.ok(store.has(`${worker.origin}/workspace-api/rest/v1/workspace_live_programs?q=20`));
+
+  // Delete an entry externally and verify subsequent access/save behaves safely.
+  store.delete(`${worker.origin}/workspace-api/rest/v1/workspace_live_programs?q=2`);
+  const afterDeleteEv = createEvent(makeRequest(2));
+  worker.handlers.get('fetch')(afterDeleteEv);
+  const afterDeleteRes = await afterDeleteEv.responsePromise;
+  assert.equal(afterDeleteRes.status, 200);
+  await Promise.all(afterDeleteEv.lifetimePromises);
+  assert.equal(store.size, 20);
+});
