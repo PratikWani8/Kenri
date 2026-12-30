@@ -81,10 +81,27 @@ export function CliffEffectCurve({
   const activeCliff = selectedCliff !== null ? curve.cliffs[selectedCliff] : undefined;
   const firstValue = fmt(curve.points[0].value);
   const lastValue = fmt(curve.points[pointCount - 1].value);
+  const firstOutcome = outcomeLabel(curve.points[0].outcome);
+  const lastOutcome = outcomeLabel(curve.points[pointCount - 1].outcome);
+  const srSummary = summary.cliffCount === 0
+    ? formatTemplate(t("cliff.summary_flat"), {
+      label: curve.label,
+      from: firstValue,
+      to: lastValue,
+      outcome: firstOutcome,
+    })
+    : formatTemplate(t("cliff.summary_transitions"), {
+      label: curve.label,
+      from: firstValue,
+      fromOutcome: firstOutcome,
+      to: lastValue,
+      toOutcome: lastOutcome,
+      count: summary.cliffCount,
+    });
 
   return (
     <figure className="cliff-curve" aria-label={formatTemplate(t("cliff.curve_aria"), { label: curve.label })}>
-      <figcaption className="sr-only">{summary.summaryText}</figcaption>
+      <figcaption className="sr-only">{srSummary}</figcaption>
       <div className="cliff-curve-header">
         <span className="cliff-curve-title">{formatTemplate(t("cliff.timeline_title"), { label: curve.label })}</span>
         <span className="muted cliff-curve-meta">
