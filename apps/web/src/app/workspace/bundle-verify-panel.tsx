@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { verifyConfiguredBundle, type ConfiguredBundleCheck } from "../../lib/bundle-verify";
+import { useI18n } from "../locale-provider";
 
 type BundleVerifyPanelProps = {
   /** Externally configured ECDSA P-256 SPKI public key PEM. */
@@ -16,12 +17,17 @@ function readConfiguredPublicKey(propKey?: string): string {
   return envKey ?? "";
 }
 
+function formatTemplate(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
+}
+
 /**
  * Optional local-only rulepack bundle verifier. Checks SHA-256 entry digests
  * and ECDSA P-256 signatures entirely in the browser via WebCrypto against an
  * externally configured public key (never a key embedded inside the bundle).
  */
 export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
+  const { t } = useI18n();
   const [manifestJson, setManifestJson] = useState("");
   const [entryPath, setEntryPath] = useState("");
   const [entryContent, setEntryContent] = useState("");
@@ -38,7 +44,7 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
     try {
       parsed = JSON.parse(manifestJson);
     } catch {
-      setParseError("Bundle manifest must be valid JSON.");
+      setParseError(t("bundle.verify_invalid_json"));
       return;
     }
     const files: Record<string, string> = {};
@@ -55,16 +61,14 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
 
   return (
     <details className="checker-message">
-      <summary>Verify signed rulepack bundle locally (optional)</summary>
+      <summary>{t("bundle.verify_summary")}</summary>
       <div className="filters">
         <p>
-          Checks SHA-256 digests and ECDSA P-256 signatures in this tab using WebCrypto.{" "}
-          {configuredKey
-            ? "A configured verification key is active."
-            : "No public key is configured (set NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM to enable signature verification)."}
+          {t("bundle.verify_intro")}{" "}
+          {configuredKey ? t("bundle.verify_key_active") : t("bundle.verify_key_missing")}
         </p>
         <label>
-          Bundle manifest JSON
+          {t("bundle.verify_manifest_label")}
           <textarea
             rows={4}
             value={manifestJson}
@@ -73,7 +77,7 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
           />
         </label>
         <label>
-          Rulepack entry path (optional)
+          {t("bundle.verify_entry_path_label")}
           <input
             type="text"
             value={entryPath}
@@ -82,12 +86,12 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
           />
         </label>
         <label>
-          Rulepack file content (optional)
+          {t("bundle.verify_entry_content_label")}
           <textarea
             rows={4}
             value={entryContent}
             onChange={(e) => setEntryContent(e.target.value)}
-            placeholder="Paste raw YAML file contents matching the entry path above"
+            placeholder={t("bundle.verify_entry_placeholder")}
           />
         </label>
         <div className="actions">
@@ -97,23 +101,21 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
             disabled={busy || !manifestJson.trim()}
             onClick={() => void runVerification()}
           >
-            {busy ? "Verifying…" : "Verify bundle"}
+            {busy ? t("bundle.verify_busy") : t("bundle.verify_button")}
           </button>
         </div>
         {parseError && <p role="alert">{parseError}</p>}
         {result && (
           <div role={result.status === "failed" ? "alert" : "status"}>
             {result.status === "verified" && (
-              <p>Verified {result.rulepackCount} rulepack(s) against the configured public key.</p>
+              <p>{formatTemplate(t("bundle.verify_ok"), { count: result.rulepackCount })}</p>
             )}
             {result.status === "unverified" && (
-              <p>
-                Unverified: no public key is configured ({result.rulepackCount} rulepack(s) parsed).
-              </p>
+              <p>{formatTemplate(t("bundle.verify_unverified"), { count: result.rulepackCount })}</p>
             )}
             {result.status === "failed" && (
               <>
-                <p>Bundle verification failed:</p>
+                <p>{t("bundle.verify_failed")}</p>
                 <ul>
                   {result.errors.map((err, idx) => (
                     <li key={idx}>{err}</li>
