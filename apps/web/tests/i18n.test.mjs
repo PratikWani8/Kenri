@@ -226,6 +226,10 @@ test("all five locale dictionaries have complete non-empty parity and citizen UI
   const localizedFiles = [
     "apps/web/src/app/home-content.tsx",
     "apps/web/src/app/catalog.tsx",
+    "apps/web/src/app/regional-bundle-panel.tsx",
+    "apps/web/src/app/workspace/bundle-verify-panel.tsx",
+    "apps/web/src/app/programs/detail/cliff-effect-curve.tsx",
+    "apps/web/src/app/sw-register.tsx",
     "apps/web/src/app/not-found.tsx",
     "apps/web/src/app/programs/detail/page.tsx",
     "apps/web/src/app/programs/detail/eligibility-check.tsx",
