@@ -519,5 +519,7 @@
   "cliff.markers_aria": "{label} க்கான மாற்றக் குறிகள்",
   "cliff.marker_aria": "{from} ({fromOutcome}) முதல் {to} ({toOutcome}) வரை மாற்றம்",
   "cliff.detail": "{from} ({fromOutcome}) மற்றும் {to} ({toOutcome}) இடையில்.",
-  "cliff.try_value": "{value} முயற்சிக்கவும்"
+  "cliff.try_value": "{value} முயற்சிக்கவும்",
+  "cliff.summary_flat": "{label}: {from} முதல் {to} வரை முடிவு {outcome} ஆகவே உள்ளது; மாற்றங்கள் இல்லை.",
+  "cliff.summary_transitions": "{label}: {from} ({fromOutcome}) மற்றும் {to} ({toOutcome}) இடையில் {count} மாற்றங்கள்."
 }
