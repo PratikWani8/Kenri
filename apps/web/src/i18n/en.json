@@ -519,5 +519,7 @@
   "cliff.markers_aria": "Cliff markers for {label}",
   "cliff.marker_aria": "Cliff from {from} ({fromOutcome}) to {to} ({toOutcome})",
   "cliff.detail": "Between {from} ({fromOutcome}) and {to} ({toOutcome}).",
-  "cliff.try_value": "Try {value}"
+  "cliff.try_value": "Try {value}",
+  "cliff.summary_flat": "{label}: outcome stays {outcome} from {from} to {to} with no cliff transitions.",
+  "cliff.summary_transitions": "{label}: {count} cliff transition(s) between {from} ({fromOutcome}) and {to} ({toOutcome})."
 }
