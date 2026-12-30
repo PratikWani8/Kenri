@@ -519,5 +519,7 @@
   "cliff.markers_aria": "{label} के लिए क्लिफ मार्कर",
   "cliff.marker_aria": "{from} ({fromOutcome}) से {to} ({toOutcome}) तक बदलाव",
   "cliff.detail": "{from} ({fromOutcome}) और {to} ({toOutcome}) के बीच।",
-  "cliff.try_value": "{value} आज़माएं"
+  "cliff.try_value": "{value} आज़माएं",
+  "cliff.summary_flat": "{label}: {from} से {to} तक परिणाम {outcome} रहता है और कोई क्लिफ बदलाव नहीं है।",
+  "cliff.summary_transitions": "{label}: {from} ({fromOutcome}) और {to} ({toOutcome}) के बीच {count} क्लिफ बदलाव।"
 }
