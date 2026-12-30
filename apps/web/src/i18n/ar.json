@@ -519,5 +519,7 @@
   "cliff.markers_aria": "علامات التغير لـ {label}",
   "cliff.marker_aria": "تغير من {from} ({fromOutcome}) إلى {to} ({toOutcome})",
   "cliff.detail": "بين {from} ({fromOutcome}) و{to} ({toOutcome}).",
-  "cliff.try_value": "جرّب {value}"
+  "cliff.try_value": "جرّب {value}",
+  "cliff.summary_flat": "{label}: تبقى النتيجة {outcome} من {from} إلى {to} دون أي تغيرات حدية.",
+  "cliff.summary_transitions": "{label}: {count} تغيرات حدية بين {from} ({fromOutcome}) و{to} ({toOutcome})."
 }
