@@ -519,5 +519,7 @@
   "cliff.markers_aria": "{label} کے لیے تبدیلی کے نشانات",
   "cliff.marker_aria": "{from} ({fromOutcome}) سے {to} ({toOutcome}) تک تبدیلی",
   "cliff.detail": "{from} ({fromOutcome}) اور {to} ({toOutcome}) کے درمیان۔",
-  "cliff.try_value": "{value} آزمائیں"
+  "cliff.try_value": "{value} آزمائیں",
+  "cliff.summary_flat": "{label}: {from} سے {to} تک نتیجہ {outcome} رہتا ہے اور کوئی تبدیلی نہیں ہے۔",
+  "cliff.summary_transitions": "{label}: {from} ({fromOutcome}) اور {to} ({toOutcome}) کے درمیان {count} تبدیلیاں۔"
 }
