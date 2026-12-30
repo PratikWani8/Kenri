@@ -23,17 +23,23 @@ function formatTemplate(template: string, values: Record<string, string | number
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
 }
 
+type BundleMessage = {
+  key: string;
+  values?: Record<string, string | number>;
+  detail?: string;
+};
+
 export function RegionalBundlePanel() {
   const { t } = useI18n();
   const [bundles, setBundles] = useState<CachedRegionalBundle[]>([]);
   const [online, setOnline] = useState(true);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<BundleMessage | null>(null);
   const [busy, setBusy] = useState(false);
   const publicKey = process.env.NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM;
   const wasmSha256 = process.env.NEXT_PUBLIC_KENRI_WASM_SHA256;
 
   async function refresh() {
-    try { setBundles(await listRegionalBundles<CachedRegionalBundle>()); } catch { setMessage(t("bundle.storage_unavailable")); }
+    try { setBundles(await listRegionalBundles<CachedRegionalBundle>()); } catch { setMessage({ key: "bundle.storage_unavailable" }); }
   }
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -43,7 +49,7 @@ export function RegionalBundlePanel() {
   }, []);
 
   async function importBundle(file: File) {
-    setBusy(true); setMessage("");
+    setBusy(true); setMessage(null);
     try {
       const bundle = parseRegionalBundle(JSON.parse(await file.text()));
       await verifyRegionalBundle(bundle, publicKey);
@@ -54,10 +60,13 @@ export function RegionalBundlePanel() {
       // download can never delay or block the import.
       let cached = cacheRegionalBundle(bundle, new Date().toISOString(), importedWasm);
       await saveRegionalBundle(cached); await refresh(); notifyBundlesChanged();
-      setMessage(formatTemplate(t("bundle.imported_summary"), {
-        count: bundle.manifest.rulepacks.length,
-        region: signedBundleRegion(bundle),
-      }));
+      setMessage({
+        key: "bundle.imported_summary",
+        values: {
+          count: bundle.manifest.rulepacks.length,
+          region: signedBundleRegion(bundle),
+        },
+      });
       if (!importedWasm) {
         const downloaded = await downloadSameOriginWasm(5000, wasmSha256);
         if (downloaded) {
@@ -65,9 +74,18 @@ export function RegionalBundlePanel() {
           await saveRegionalBundle(cached); await refresh(); notifyBundlesChanged();
         }
       }
-    } catch (error) { setMessage(error instanceof Error ? error.message : t("bundle.import_error")); }
+    } catch (error) {
+      setMessage({
+        key: "bundle.import_error",
+        detail: error instanceof Error && error.message.trim() ? error.message : undefined,
+      });
+    }
     finally { setBusy(false); }
   }
+
+  const renderedMessage = message
+    ? `${message.values ? formatTemplate(t(message.key), message.values) : t(message.key)}${message.detail ? ` (${message.detail})` : ""}`
+    : "";
 
   return <details className="panel regional-bundle-panel" aria-labelledby="regional-bundle-title">
     <summary id="regional-bundle-title">
@@ -78,7 +96,7 @@ export function RegionalBundlePanel() {
       <p role="status">{online ? t("bundle.status_online") : t("bundle.status_offline")} {t("bundle.no_telemetry")}</p>
       <label>{t("bundle.load_label")} <input type="file" accept="application/json,.json" disabled={busy || !publicKey} onChange={(e) => { const f = e.target.files?.[0]; if (f) void importBundle(f); e.target.value = ""; }} /></label>
       {!publicKey && <p className="muted">{t("bundle.not_enabled")}</p>}
-      {message && <p role="status">{message}</p>}
+      {renderedMessage && <p role="status">{renderedMessage}</p>}
       {bundles.map((bundle) => {
         const wasmStatus = bundle.wasm_base64 && bundle.wasm_source === "verified-digest"
           ? t("bundle.wasm_verified_digest")
