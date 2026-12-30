@@ -32,19 +32,19 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
   const [entryPath, setEntryPath] = useState("");
   const [entryContent, setEntryContent] = useState("");
   const [result, setResult] = useState<ConfiguredBundleCheck | null>(null);
-  const [parseError, setParseError] = useState("");
+  const [parseError, setParseError] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const configuredKey = readConfiguredPublicKey(publicKeyPem);
 
   async function runVerification() {
-    setParseError("");
+    setParseError(false);
     setResult(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(manifestJson);
     } catch {
-      setParseError(t("bundle.verify_invalid_json"));
+      setParseError(true);
       return;
     }
     const files: Record<string, string> = {};
@@ -104,7 +104,7 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
             {busy ? t("bundle.verify_busy") : t("bundle.verify_button")}
           </button>
         </div>
-        {parseError && <p role="alert">{parseError}</p>}
+        {parseError && <p role="alert">{t("bundle.verify_invalid_json")}</p>}
         {result && (
           <div role={result.status === "failed" ? "alert" : "status"}>
             {result.status === "verified" && (
