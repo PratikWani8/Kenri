@@ -512,7 +512,7 @@ setFacets(page.facets);
                     </p>
                     <div className="card-actions">
                       {workspaceKey && <Link className="card-save" href={saveProgramHref(`published-${program.id}`)}
-                        aria-label={t("catalog.save_aria").replace("{title}", program.title)} prefetch={false}>{t("catalog.save_for_later")}</Link>}
+                        aria-label={t("catalog.save_aria").replace("{title}", () => program.title)} prefetch={false}>{t("catalog.save_for_later")}</Link>}
                       <span className="card-arrow"><Icon name="arrow" /></span>
                     </div>
                   </li>
