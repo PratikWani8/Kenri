@@ -519,5 +519,7 @@
   "cliff.markers_aria": "Marcadores de salto para {label}",
   "cliff.marker_aria": "Salto de {from} ({fromOutcome}) a {to} ({toOutcome})",
   "cliff.detail": "Entre {from} ({fromOutcome}) y {to} ({toOutcome}).",
-  "cliff.try_value": "Probar {value}"
+  "cliff.try_value": "Probar {value}",
+  "cliff.summary_flat": "{label}: el resultado permanece en {outcome} de {from} a {to} sin transiciones.",
+  "cliff.summary_transitions": "{label}: {count} transición(es) entre {from} ({fromOutcome}) y {to} ({toOutcome})."
 }
