@@ -519,5 +519,7 @@
   "cliff.markers_aria": "{label}-এর জন্য ক্লিফ মার্কার",
   "cliff.marker_aria": "{from} ({fromOutcome}) থেকে {to} ({toOutcome})-এ পরিবর্তন",
   "cliff.detail": "{from} ({fromOutcome}) এবং {to} ({toOutcome})-এর মধ্যে।",
-  "cliff.try_value": "{value} চেষ্টা করুন"
+  "cliff.try_value": "{value} চেষ্টা করুন",
+  "cliff.summary_flat": "{label}: {from} থেকে {to} পর্যন্ত ফলাফল {outcome} থাকে এবং কোনো ক্লিফ পরিবর্তন নেই।",
+  "cliff.summary_transitions": "{label}: {from} ({fromOutcome}) এবং {to} ({toOutcome})-এর মধ্যে {count}টি ক্লিফ পরিবর্তন।"
 }
