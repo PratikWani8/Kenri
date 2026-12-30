@@ -1,12 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { useI18n } from "../../locale-provider";
 import {
   describeCliffCurve,
   formatSensitivityValue,
   type CliffCurve,
 } from "../../../lib/what-if-sensitivity";
 import type { WasmDecision } from "../../../lib/wasm-engine";
+
+function formatTemplate(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
+}
 
 const OUTCOME_LEVEL: Record<WasmDecision["outcome"], number> = {
   eligible: 18,
@@ -45,6 +50,7 @@ export function CliffEffectCurve({
   outcomeLabel: (outcome: WasmDecision["outcome"]) => string;
   onSelectValue?: (value: number | string) => void;
 }) {
+  const { t } = useI18n();
   const [selectedCliff, setSelectedCliff] = useState<number | null>(null);
 
   if (curve.points.length === 0) return null;
@@ -77,12 +83,12 @@ export function CliffEffectCurve({
   const lastValue = fmt(curve.points[pointCount - 1].value);
 
   return (
-    <figure className="cliff-curve" aria-label={`Cliff-effect curve for ${curve.label}`}>
+    <figure className="cliff-curve" aria-label={formatTemplate(t("cliff.curve_aria"), { label: curve.label })}>
       <figcaption className="sr-only">{summary.summaryText}</figcaption>
       <div className="cliff-curve-header">
-        <span className="cliff-curve-title">Outcome timeline ({curve.label})</span>
+        <span className="cliff-curve-title">{formatTemplate(t("cliff.timeline_title"), { label: curve.label })}</span>
         <span className="muted cliff-curve-meta">
-          {summary.cliffCount} {summary.cliffCount === 1 ? "cliff" : "cliffs"}
+          {formatTemplate(summary.cliffCount === 1 ? t("cliff.count_one") : t("cliff.count_many"), { count: summary.cliffCount })}
         </span>
       </div>
 
@@ -151,10 +157,15 @@ export function CliffEffectCurve({
 
       {curve.cliffs.length > 0 && (
         <div className="cliff-markers-wrap">
-          <ol className="cliff-markers" aria-label={`Cliff markers for ${curve.label}`}>
+          <ol className="cliff-markers" aria-label={formatTemplate(t("cliff.markers_aria"), { label: curve.label })}>
             {curve.cliffs.map((cliff, idx) => {
               const isSelected = selectedCliff === idx;
-              const label = `Cliff from ${fmt(cliff.fromValue)} (${outcomeLabel(cliff.fromOutcome)}) to ${fmt(cliff.toValue)} (${outcomeLabel(cliff.toOutcome)})`;
+              const label = formatTemplate(t("cliff.marker_aria"), {
+                from: fmt(cliff.fromValue),
+                fromOutcome: outcomeLabel(cliff.fromOutcome),
+                to: fmt(cliff.toValue),
+                toOutcome: outcomeLabel(cliff.toOutcome),
+              });
               return (
                 <li key={`${String(cliff.fromValue)}-${String(cliff.toValue)}`}>
                   <button
@@ -173,8 +184,12 @@ export function CliffEffectCurve({
           {activeCliff && (
             <div className="cliff-marker-detail" role="status">
               <span>
-                Between {fmt(activeCliff.fromValue)} ({outcomeLabel(activeCliff.fromOutcome)}) and{" "}
-                {fmt(activeCliff.toValue)} ({outcomeLabel(activeCliff.toOutcome)}).
+                {formatTemplate(t("cliff.detail"), {
+                  from: fmt(activeCliff.fromValue),
+                  fromOutcome: outcomeLabel(activeCliff.fromOutcome),
+                  to: fmt(activeCliff.toValue),
+                  toOutcome: outcomeLabel(activeCliff.toOutcome),
+                })}
               </span>
               {onSelectValue && (
                 <button
@@ -182,7 +197,7 @@ export function CliffEffectCurve({
                   className="secondary"
                   onClick={() => onSelectValue(activeCliff.toValue)}
                 >
-                  Try {fmt(activeCliff.toValue)}
+                  {formatTemplate(t("cliff.try_value"), { value: fmt(activeCliff.toValue) })}
                 </button>
               )}
             </div>
