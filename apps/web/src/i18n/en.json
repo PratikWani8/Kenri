@@ -554,5 +554,8 @@
   "diff.changed_criteria": "Changed criteria",
   "diff.missing_inputs": "Missing inputs",
   "diff.none": "none",
-  "diff.errors_heading": "Structured compilation / evaluation errors"
+  "diff.errors_heading": "Structured compilation / evaluation errors",
+  "diff.persona_low": "Baseline (low values)",
+  "diff.persona_high": "Baseline (high values)",
+  "diff.persona_missing": "Incomplete household (missing inputs)"
 }
