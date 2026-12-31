@@ -554,5 +554,8 @@
   "diff.changed_criteria": "المعايير المتغيرة",
   "diff.missing_inputs": "المدخلات المفقودة",
   "diff.none": "لا يوجد",
-  "diff.errors_heading": "أخطاء الترجمة / التقييم المهيكلة"
+  "diff.errors_heading": "أخطاء الترجمة / التقييم المهيكلة",
+  "diff.persona_low": "الأساس (قيم منخفضة)",
+  "diff.persona_high": "الأساس (قيم مرتفعة)",
+  "diff.persona_missing": "أسرة غير مكتملة (مدخلات مفقودة)"
 }
