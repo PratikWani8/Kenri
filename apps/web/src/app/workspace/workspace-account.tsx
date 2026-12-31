@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { fetchLivePrograms, programDetailHref, type LiveProgram } from "../../lib/cloud-programs";
+import { CasePacketBuilder } from "../case-packet-builder";
 import { useI18n } from "../locale-provider";
 import { ProgramExportButtons } from "../program-export-buttons";
 import {
@@ -175,6 +176,12 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
           })}</ul> : <p>{t("workspace.no_saved_programs")}</p>}
         </>}
       </section>
+      {saved && saved.length > 0 && (() => {
+        const savedLivePrograms = saved
+          .map((key) => directory.find((program) => program.key === key)?.live)
+          .filter((live): live is LiveProgram => Boolean(live));
+        return savedLivePrograms.length > 0 ? <CasePacketBuilder programs={savedLivePrograms} /> : null;
+      })()}
       <section className="panel" id="workspace-compare" aria-label={t("workspace.compare_heading")}>
         <header className="checker-header">
           <div>
