@@ -554,5 +554,8 @@
   "diff.changed_criteria": "পরিবর্তিত মানদণ্ড",
   "diff.missing_inputs": "অনুপস্থিত ইনপুট",
   "diff.none": "নেই",
-  "diff.errors_heading": "কাঠামোগত সংকলন / মূল্যায়ন ত্রুটি"
+  "diff.errors_heading": "কাঠামোগত সংকলন / মূল্যায়ন ত্রুটি",
+  "diff.persona_low": "মূল ভিত্তি (নিম্ন মান)",
+  "diff.persona_high": "মূল ভিত্তি (উচ্চ মান)",
+  "diff.persona_missing": "অসম্পূর্ণ পরিবার (অনুপস্থিত ইনপুট)"
 }
