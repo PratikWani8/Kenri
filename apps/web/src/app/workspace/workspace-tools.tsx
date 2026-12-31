@@ -230,11 +230,24 @@ export function WorkspaceTools({
     }
   }
 
+  const MAX_BULK_UPLOAD_BYTES = 1024 * 1024;
+
   async function handleFileUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
-    setBulkText(await file.text());
-    setBulkPreview(null);
+    if (file.size > MAX_BULK_UPLOAD_BYTES) {
+      setError("Bulk import file is too large (max 1 MiB).");
+      return;
+    }
+    try {
+      const text = await file.text();
+      setBulkText(text);
+      setBulkPreview(null);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read the selected file.");
+    }
   }
 
   function previewBulkRows() {
@@ -336,7 +349,7 @@ export function WorkspaceTools({
       }
     }
     const seq = ++testSeqRef.current;
-    const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules, ruleDates);
+    const { rulepack_spec } = buildSpecsFromRules(ruleSlug, rules.map(stripRuleKey), ruleDates);
     try {
       const wasmResult = await loadWasmEngine();
       if (seq !== testSeqRef.current) return;

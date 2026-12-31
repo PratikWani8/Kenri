@@ -31,7 +31,7 @@ test("load-more label switches to retry after a failed load", () => {
 test("catalog uses the pagination rules instead of the page-size check", () => {
   const ui = fs.readFileSync(catalogPath, "utf8");
   assert.doesNotMatch(ui, /totalCount > pageSize/);
-  assert.match(ui, /shouldShowPaginationSummary\(\{\s+shown: results\.length,\s+total: totalCount,\s+hasMore: Boolean\(result\?\.has_more\),/);
+  assert.match(ui, /shouldShowPaginationSummary\(\{\s+shown: results\.length,\s+total: totalCount,\s+hasMore: !bundleOnly && !usingCachedFallback && Boolean\(displayResult\?\.has_more\),/);
   assert.match(ui, /t\(loadMoreLabelKey\(\{ loadingMore, moreError \}\)\)/);
 });
 

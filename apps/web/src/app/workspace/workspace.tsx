@@ -1176,7 +1176,25 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                         let lastId: string | undefined;
                         for (const candidate of batch) {
                           const res = await client.rpc("workspace_claim_import", { source_input: candidate.source });
-                          if (res.error) return res;
+                          if (res.error) {
+                            if (claimed > 0) {
+                              setFilter("");
+                              setPage(0);
+                              setEvents([]);
+                              if (lastId) setSelected(lastId);
+                              setCreating(false);
+                              setRefresh((value) => value + 1);
+                            }
+                            return {
+                              data: null,
+                              error: {
+                                ...res.error,
+                                message: claimed > 0
+                                  ? `Claimed ${claimed} of ${batch.length} source(s) before error: ${res.error.message}`
+                                  : res.error.message,
+                              },
+                            };
+                          }
                           claimed += 1;
                           lastId = (res.data as Proposal)?.id;
                         }

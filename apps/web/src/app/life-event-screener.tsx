@@ -193,6 +193,7 @@ export function LifeEventScreener() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [retryTick]);
 
@@ -464,7 +465,7 @@ export function LifeEventScreener() {
                 <p className="muted">Browse all live official benefit guides right now, or publish rulepacks from the workspace to enable instant local screening here.</p>
                 <div className="actions">
                   <Link className="button primary" href="/programs/">Browse all programs <Icon name="arrow" /></Link>
-                  <Link className="button secondary" href="/workspace/" prefetch={false}>Open workspace</Link>
+                  {workspaceKey && <Link className="button secondary" href="/workspace/" prefetch={false}>Open workspace</Link>}
                 </div>
               </div>
             ) : (

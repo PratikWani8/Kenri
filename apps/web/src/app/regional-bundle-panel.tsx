@@ -35,6 +35,7 @@ export function RegionalBundlePanel() {
   const [online, setOnline] = useState(true);
   const [message, setMessage] = useState<BundleMessage | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const publicKey = process.env.NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM;
   const wasmSha256 = process.env.NEXT_PUBLIC_KENRI_WASM_SHA256;
 
@@ -109,7 +110,37 @@ export function RegionalBundlePanel() {
           <ul>{bundle.manifest.rulepacks.map((r) => <li key={`${r.id}-${r.version ?? ""}`}>{r.id}{r.version ? ` ${r.version}` : ""}</li>)}</ul>
           <div className="actions">
             <button type="button" className="secondary" onClick={() => triggerBlobDownload(`kenri-${signedBundleRegion(bundle)}-regional-bundle.json`, "application/json", serializeRegionalBundle(bundle))}>{t("bundle.export")}</button>
-            <button type="button" className="secondary" onClick={() => void deleteRegionalBundle(bundle.id).then(async () => { await refresh(); notifyBundlesChanged(); })}>{t("bundle.remove")}</button>
+            {confirmRemoveId === bundle.id ? (
+              <>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmRemoveId(null);
+                    setBusy(true);
+                    void deleteRegionalBundle(bundle.id)
+                      .then(async () => {
+                        await refresh();
+                        notifyBundlesChanged();
+                      })
+                      .catch(() => {
+                        setMessage({ key: "bundle.storage_unavailable" });
+                      })
+                      .finally(() => {
+                        setBusy(false);
+                      });
+                  }}
+                >
+                  Confirm
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmRemoveId(null)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmRemoveId(bundle.id)}>{t("bundle.remove")}</button>
+            )}
           </div>
         </article>;
       })}

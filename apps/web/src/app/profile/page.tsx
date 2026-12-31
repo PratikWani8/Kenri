@@ -12,6 +12,7 @@ import {
 } from "../../lib/vault-idb";
 import type { CachedRegionalBundle } from "../../lib/regional-bundle";
 import { RegionalBundlePanel } from "../regional-bundle-panel";
+import { workspaceKey } from "../../lib/cloud-programs";
 
 export default function ProfilePage() {
   const { t } = useI18n();
@@ -71,16 +72,18 @@ export default function ProfilePage() {
           </Link>
         </article>
 
-        <article className="panel hub-card">
-          <span className="category-icon"><Icon name="check" /></span>
-          <h2>Saved programs &amp; account</h2>
-          <p className="muted">
-            Sign in optionally to keep a private shortlist, compare schemes side by side, or contribute official sources.
-          </p>
-          <Link className="button secondary" href="/workspace/" prefetch={false}>
-            {t("catalog.open_workspace")} <Icon name="arrow" />
-          </Link>
-        </article>
+        {workspaceKey && (
+          <article className="panel hub-card">
+            <span className="category-icon"><Icon name="check" /></span>
+            <h2>Saved programs &amp; account</h2>
+            <p className="muted">
+              Sign in optionally to keep a private shortlist, compare schemes side by side, or contribute official sources.
+            </p>
+            <Link className="button secondary" href="/workspace/" prefetch={false}>
+              {t("catalog.open_workspace")} <Icon name="arrow" />
+            </Link>
+          </article>
+        )}
       </div>
 
       <section className="panel profile-summary" aria-label="Local browser storage summary">

@@ -248,6 +248,8 @@ const [facets, setFacets] =
     if (
       loading ||
       loadingMore ||
+      usingCachedFallback ||
+      showOfflineFallback ||
       !loadedResult?.result.has_more ||
       !loadedResult.result.next_cursor
     ) {
@@ -552,7 +554,7 @@ setFacets(page.facets);
             {!loading && !cloudError && shouldShowPaginationSummary({
               shown: results.length,
               total: totalCount,
-              hasMore: Boolean(result?.has_more),
+              hasMore: !bundleOnly && !usingCachedFallback && Boolean(displayResult?.has_more),
             }) && (
   <div className="more-results">
     <p>
@@ -568,7 +570,7 @@ setFacets(page.facets);
       </p>
     )}
 
-    {result?.has_more && (
+    {!bundleOnly && !usingCachedFallback && displayResult?.has_more && (
       <button
         className="secondary"
         type="button"

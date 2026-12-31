@@ -292,7 +292,7 @@ export function EligibilityCheck({ vaultId, program, programTitle, programSource
 
   return (
     <div>
-      <form ref={formRef} className="panel checker" onSubmit={submit} onChange={updateAnswers} onReset={() => { clearResult(); setAnswered(0); }}>
+      <form ref={formRef} className="panel checker" onSubmit={submit} onChange={updateAnswers} onReset={() => { clearResult(); setAnswered(0); setPrefilledIds([]); setOriginalAnswers(null); }}>
         <header className="checker-header">
           <div>
             <h2>{t("checker.heading")}</h2>
