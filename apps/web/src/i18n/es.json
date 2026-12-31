@@ -554,5 +554,8 @@
   "diff.changed_criteria": "Criterios modificados",
   "diff.missing_inputs": "Entradas faltantes",
   "diff.none": "ninguno",
-  "diff.errors_heading": "Errores estructurados de compilación / evaluación"
+  "diff.errors_heading": "Errores estructurados de compilación / evaluación",
+  "diff.persona_low": "Base (valores bajos)",
+  "diff.persona_high": "Base (valores altos)",
+  "diff.persona_missing": "Hogar incompleto (entradas faltantes)"
 }
