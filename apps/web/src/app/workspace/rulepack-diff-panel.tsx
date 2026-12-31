@@ -1,13 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   diffRulepacks,
   simulateRulepackImpact,
   type OutcomeTransitionKind,
   type RulepackImpactReport,
 } from "../../lib/rulepack-diff";
-import { ensureWasmEngine } from "../../lib/wasm-engine";
+import { ensureWasmEngine, type WasmDecision } from "../../lib/wasm-engine";
 import { useI18n } from "../locale-provider";
 
 const TRANSITION_SYMBOL: Record<OutcomeTransitionKind, string> = {
@@ -19,6 +19,11 @@ const TRANSITION_SYMBOL: Record<OutcomeTransitionKind, string> = {
   unchanged: "=",
 };
 
+function outcomeKey(outcome: WasmDecision["outcome"] | undefined): string | null {
+  if (!outcome) return null;
+  return `timeline.outcome_${outcome}`;
+}
+
 export function RulepackDiffPanel({
   activeRulepack,
   draftRulepack,
@@ -27,9 +32,16 @@ export function RulepackDiffPanel({
   draftRulepack: Record<string, unknown> | null;
 }) {
   const { t } = useI18n();
-  const [report, setReport] = useState<RulepackImpactReport | null>(null);
+  const [reportState, setReportState] = useState<{ key: string; report: RulepackImpactReport } | null>(null);
   const [busy, setBusy] = useState(false);
   const [wasmError, setWasmError] = useState(false);
+  const runSeqRef = useRef(0);
+
+  const diffKey = useMemo(
+    () => JSON.stringify([activeRulepack ?? null, draftRulepack ?? null]),
+    [activeRulepack, draftRulepack],
+  );
+  const report = reportState?.key === diffKey ? reportState.report : null;
 
   const structuralDiff = useMemo(
     () => diffRulepacks(activeRulepack, draftRulepack),
@@ -39,19 +51,31 @@ export function RulepackDiffPanel({
   if (!activeRulepack && !draftRulepack) return null;
 
   async function runSimulation() {
+    const seq = ++runSeqRef.current;
+    const key = diffKey;
     setBusy(true);
     setWasmError(false);
     try {
       const ready = await ensureWasmEngine();
+      if (seq !== runSeqRef.current) return;
       if (!ready) {
         setWasmError(true);
-        setReport(null);
+        setReportState(null);
         return;
       }
-      setReport(simulateRulepackImpact(activeRulepack, draftRulepack));
+      const nextReport = simulateRulepackImpact(activeRulepack, draftRulepack);
+      if (seq !== runSeqRef.current) return;
+      setReportState({ key, report: nextReport });
     } finally {
-      setBusy(false);
+      if (seq === runSeqRef.current) {
+        setBusy(false);
+      }
     }
+  }
+
+  function formatOutcome(outcome: WasmDecision["outcome"] | undefined): string {
+    const key = outcomeKey(outcome);
+    return key ? t(key) : t("diff.none");
   }
 
   return (
@@ -143,16 +167,16 @@ export function RulepackDiffPanel({
                 <details key={row.persona.id}>
                   <summary>
                     <span className="tag">{TRANSITION_SYMBOL[row.transition]}</span>{" "}
-                    <strong>{row.persona.label}</strong>{" "}
+                    <strong>{row.persona.labelKey ? t(row.persona.labelKey) : row.persona.label}</strong>{" "}
                     <span className="muted">
                       ({row.persona.source === "test_case" ? t("diff.source_test") : t("diff.source_synthetic")})
                     </span>{" "}
-                    — {row.activeOutcome ?? t("diff.none")} → {row.draftOutcome ?? t("diff.none")}
+                    — {formatOutcome(row.activeOutcome)} → {formatOutcome(row.draftOutcome)}
                   </summary>
                   <div>
                     <p>
-                      <strong>{t("diff.active_outcome")}:</strong> {row.activeOutcome ?? t("diff.none")} ·{" "}
-                      <strong>{t("diff.draft_outcome")}:</strong> {row.draftOutcome ?? t("diff.none")}
+                      <strong>{t("diff.active_outcome")}:</strong> {formatOutcome(row.activeOutcome)} ·{" "}
+                      <strong>{t("diff.draft_outcome")}:</strong> {formatOutcome(row.draftOutcome)}
                     </p>
                     <p>
                       <strong>{t("diff.changed_criteria")}:</strong>{" "}
