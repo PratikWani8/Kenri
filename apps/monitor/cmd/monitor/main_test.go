@@ -689,3 +689,19 @@ type cancellingFetcher struct {
 func (c cancellingFetcher) FetchDigest(ctx context.Context, rawURL string) (string, error) {
 	return c.onFetch(rawURL)
 }
+
+func TestTextReportIncludesCanonicalURLForUnchangedSource(t *testing.T) {
+	const oldURL, newURL = "https://example.gov.in/old", "https://example.gov.in/new"
+	alert := monitor.SourceAlert{URL: oldURL, Status: monitor.SourceUnchanged, RedirectInfo: monitor.RedirectInfo{
+		PermanentRedirects:    []monitor.PermanentRedirect{{From: oldURL, To: newURL, Status: 301}},
+		SuggestedCanonicalURL: newURL,
+	}}
+	report := monitor.MonitorReport{Findings: []monitor.ProgramFinding{{SchemeID: "demo", SourceAlerts: []monitor.SourceAlert{alert}}}}
+	var out, stderr bytes.Buffer
+	if err := writeTextReport(&out, &stderr, report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "301 "+oldURL+" -> "+newURL) || !strings.Contains(out.String(), "SUGGESTED CANONICAL [demo]: "+newURL) {
+		t.Fatal(out.String())
+	}
+}

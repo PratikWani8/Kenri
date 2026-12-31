@@ -91,6 +91,7 @@ func (s *WatchState) Save(path string) error {
 
 // Observation is one checked source in a watch run.
 type Observation struct {
+	RedirectInfo
 	URL       string `json:"url"`
 	Digest    string `json:"digest,omitempty"`
 	ETag      string `json:"etag,omitempty"`
@@ -261,11 +262,13 @@ func CheckURLs(ctx context.Context, fetcher DigestFetcher, urls []string, worker
 					results[i] = obs
 					continue
 				}
-				digest, err := fetcher.FetchDigest(ctx, raw)
+				var redirects RedirectInfo
+				digest, err := fetchSource(ctx, fetcher, raw, &redirects)
 				if err != nil {
 					obs.Status = err.Error()
 				} else {
 					obs.Digest = digest
+					obs.RedirectInfo = redirects
 					if vf, ok := fetcher.(interface {
 						Validators(string) (string, string, bool)
 					}); ok {

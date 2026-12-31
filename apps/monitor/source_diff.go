@@ -24,6 +24,7 @@ type DigestFetcher interface {
 }
 
 type SourceAlert struct {
+	RedirectInfo
 	URL            string       `json:"url"`
 	PreviousDigest string       `json:"previous_digest"`
 	CurrentDigest  string       `json:"current_digest"`
@@ -58,7 +59,8 @@ func CheckSourceDiff(
 		return alert, fmt.Errorf("invalid previous source digest")
 	}
 
-	currentDigest, err := fetcher.FetchDigest(ctx, sourceURL)
+	var redirects RedirectInfo
+	currentDigest, err := fetchSource(ctx, fetcher, sourceURL, &redirects)
 
 	if err != nil {
 		return alert, fmt.Errorf(
@@ -72,6 +74,7 @@ func CheckSourceDiff(
 		return alert, fmt.Errorf("invalid current source digest")
 	}
 
+	alert.RedirectInfo = redirects
 	alert.CurrentDigest = currentDigest
 
 	switch {
@@ -90,7 +93,7 @@ func CheckSourceDiff(
 
 // NeedsReview reports whether a source requires attention.
 func (a SourceAlert) NeedsReview() bool {
-	return a.Status == SourceChanged ||
+	return len(a.PermanentRedirects) > 0 || a.Status == SourceChanged ||
 		a.Status == SourceUntracked ||
 		a.Status == SourceFailed
 }

@@ -137,7 +137,13 @@ func NewFetcher(allowedHosts []string) *Fetcher {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			return f.validateURL(req.URL)
+			if err := f.validateURL(req.URL); err != nil {
+				return err
+			}
+			if info, ok := req.Context().Value(redirectKey{}).(*RedirectInfo); ok {
+				info.record(req, via)
+			}
+			return nil
 		},
 	}
 	return f
@@ -352,6 +358,10 @@ func (f *Fetcher) FetchDigest(ctx context.Context, rawURL string) (string, error
 	}
 	f.mu.Unlock()
 	resp, err := f.doWithRetry(ctx, func() (*http.Request, error) {
+		// Ignore robots.txt redirects and discard any preceding retry attempt.
+		if info, ok := ctx.Value(redirectKey{}).(*RedirectInfo); ok {
+			*info = RedirectInfo{}
+		}
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if reqErr != nil {
 			return nil, reqErr

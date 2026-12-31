@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -403,4 +405,39 @@ func TestFreshnessJSONOutput(t *testing.T) {
 			t.Fatalf("expected 1 source alert, got: %+v", report.Findings)
 		}
 	})
+}
+
+type freshnessTransport struct{ http.Handler }
+
+func (tr freshnessTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	tr.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
+func TestFreshnessExplainsPermanentRedirectWithUnchangedDigest(t *testing.T) {
+	f := monitor.NewFetcher([]string{"example.gov.in"})
+	f.Client.Transport = freshnessTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			w.WriteHeader(http.StatusNotFound)
+		case "/scheme":
+			http.Redirect(w, r, "/updated", http.StatusPermanentRedirect)
+		case "/updated":
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("Income cap: 800000"))
+		default:
+			t.Errorf("unexpected URL %s", r.URL)
+		}
+	})}
+	var out, errs bytes.Buffer
+	code := checkFreshnessWithOptions(context.Background(), writeFreshnessFixture(t), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC), f, freshnessOptions{failOnAlerts: true}, &out, &errs)
+	if code != 1 || errs.Len() != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	for _, want := range []string{"unchanged url=", "308 https://example.gov.in/scheme -> https://example.gov.in/updated", "SUGGESTED CANONICAL", "review_alerts=0 source_alerts=1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, out.String())
+		}
+	}
 }

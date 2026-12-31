@@ -270,8 +270,9 @@ const (
 )
 
 type prefetchedResult struct {
-	digest string
-	err    error
+	redirects RedirectInfo
+	digest    string
+	err       error
 }
 
 type recordingDigestFetcher struct {
@@ -317,6 +318,9 @@ type prefetchedDigestFetcher struct {
 func (p prefetchedDigestFetcher) FetchDigest(ctx context.Context, rawURL string) (string, error) {
 	key := strings.TrimSpace(rawURL)
 	if res, ok := p.results[key]; ok {
+		if info, ok := ctx.Value(redirectKey{}).(*RedirectInfo); ok {
+			*info = res.redirects
+		}
 		return res.digest, res.err
 	}
 	if p.fallback == nil {
@@ -387,7 +391,10 @@ func CheckLiveProgramsWithOptions(
 			// Also record any context-cancellation errors returned before FetchDigest ran.
 			recorder.mu.Lock()
 			for _, obs := range observations {
-				if _, exists := recorder.results[obs.URL]; !exists && obs.Status != "ok" {
+				if entry, exists := recorder.results[obs.URL]; exists {
+					entry.redirects = obs.RedirectInfo
+					recorder.results[obs.URL] = entry
+				} else if obs.Status != "ok" {
 					recorder.results[obs.URL] = prefetchedResult{err: fmt.Errorf("%s", obs.Status)}
 				}
 			}

@@ -269,6 +269,10 @@ func checkFreshnessWithOptions(
 
 				if alert.NeedsReview() {
 					if !opts.jsonOut {
+						if err := alert.WriteRedirects(stdout, label+"/"+source.ID); err != nil {
+							fmt.Fprintf(stderr, "write redirect details: %v\n", err)
+							return 1
+						}
 						fmt.Fprintf(
 							stdout,
 							"SOURCE [%s/%s]: %s url=%s previous=%s current=%s\n",
