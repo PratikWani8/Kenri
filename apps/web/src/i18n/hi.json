@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "मान्य (विश्वसनीय कुंजी)",
   "receipt.batch_status_embedded_ok": "मान्य (केवल अंतर्निहित कुंजी — हस्ताक्षरकर्ता विश्वसनीय नहीं)",
   "receipt.batch_status_invalid": "अमान्य हस्ताक्षर या बदली हुई रसीद",
-  "receipt.batch_status_parse_failed": "अमान्य रसीद या कुंजी प्रारूप"
+  "receipt.batch_status_parse_failed": "अमान्य रसीद या कुंजी प्रारूप",
+  "packet.heading": "केस पैकेट बिल्डर",
+  "packet.description": "अपने ब्राउज़र में कई सहेजी गई योजनाओं को एक प्रिंट-योग्य, उत्तर-मुक्त डोज़ियर में जोड़ें।",
+  "packet.privacy_note": "आपके ब्राउज़र में स्थानीय रूप से निर्मित। केवल सार्वजनिक योजना संदर्भ — कोई पात्रता उत्तर या व्यक्तिगत डेटा नहीं।",
+  "packet.include_qr": "उत्तर-मुक्त सत्यापन QR शामिल करें (#receipt=)",
+  "packet.schemes_heading": "चयनित योजनाएं",
+  "packet.documents_heading": "दस्तावेज़ चेकलिस्ट (डुप्लीकेट रहित)",
+  "packet.no_documents": "चयनित योजनाओं में कोई सत्यापन दस्तावेज़ सूचीबद्ध नहीं है।",
+  "packet.no_schemes": "केस पैकेट बनाने के लिए कम से कम एक योजना चुनें।",
+  "packet.source_label": "आधिकारिक स्रोत",
+  "packet.clauses_label": "कानूनी खंड",
+  "packet.for_schemes": "लागू योजनाएं",
+  "packet.qr_heading": "उत्तर-मुक्त सत्यापन QR",
+  "packet.qr_privacy_note": "केवल योजना आईडी, दस्तावेज़ संख्या और समय एन्कोड करता है — पात्रता उत्तर कभी नहीं।",
+  "packet.print_button": "पैकेट प्रिंट करें",
+  "packet.download_button": "HTML डोज़ियर डाउनलोड करें"
 }
