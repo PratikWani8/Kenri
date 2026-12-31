@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import {
   buildCasePacket,
   buildCasePacketHtml,
-  buildCasePacketQrSvg,
+  tryBuildCasePacketQrSvg,
 } from "../lib/case-packet";
 import type { LiveProgram } from "../lib/cloud-programs";
 import { triggerBlobDownload } from "../lib/download";
@@ -25,8 +25,8 @@ export function CasePacketBuilder({ programs }: { programs: readonly LiveProgram
     [selectedPrograms, includeQr],
   );
 
-  const qrSvg = useMemo(
-    () => (packet.qrFragment ? buildCasePacketQrSvg(packet.qrFragment) : ""),
+  const qrResult = useMemo(
+    () => (packet.qrFragment ? tryBuildCasePacketQrSvg(packet.qrFragment) : { svg: "" }),
     [packet.qrFragment],
   );
 
@@ -34,6 +34,27 @@ export function CasePacketBuilder({ programs }: { programs: readonly LiveProgram
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
+  }
+
+  function handlePrint() {
+    if (packet.schemes.length === 0) return;
+    const html = buildCasePacketHtml(packet, { t, lang: locale, dir });
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.srcdoc = html;
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => iframe.remove(), 1000);
+      }
+    };
+    document.body.appendChild(iframe);
   }
 
   function handleDownload() {
@@ -77,7 +98,7 @@ export function CasePacketBuilder({ programs }: { programs: readonly LiveProgram
             type="button"
             className="primary"
             disabled={packet.schemes.length === 0}
-            onClick={() => window.print()}
+            onClick={handlePrint}
           >
             {t("packet.print_button")}
           </button>
@@ -113,11 +134,16 @@ export function CasePacketBuilder({ programs }: { programs: readonly LiveProgram
             </ul>
           )}
 
-          {packet.qrFragment && qrSvg && (
+          {qrResult.error && (
+            <p className="checker-message" role="alert">
+              {qrResult.error}
+            </p>
+          )}
+          {packet.qrFragment && qrResult.svg && (
             <div className="checker-message">
               <h3>{t("packet.qr_heading")}</h3>
               <p className="muted">{t("packet.qr_privacy_note")}</p>
-              <div role="img" aria-label={t("packet.qr_heading")} dangerouslySetInnerHTML={{ __html: qrSvg }} />
+              <div role="img" aria-label={t("packet.qr_heading")} dangerouslySetInnerHTML={{ __html: qrResult.svg }} />
             </div>
           )}
         </>
