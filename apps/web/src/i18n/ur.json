@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "درست (معتبر کلید)",
   "receipt.batch_status_embedded_ok": "درست (صرف منسلک کلید — دستخط کنندہ معتبر نہیں)",
   "receipt.batch_status_invalid": "غلط دستخط یا تبدیل شدہ رسید",
-  "receipt.batch_status_parse_failed": "غلط رسید یا کلید فارمیٹ"
+  "receipt.batch_status_parse_failed": "غلط رسید یا کلید فارمیٹ",
+  "packet.heading": "کیس پیکٹ بلڈر",
+  "packet.description": "اپنے براؤزر میں کئی محفوظ کردہ اسکیموں کو ایک پرنٹ کے قابل، جوابات سے پاک ڈوزیئر میں یکجا کریں۔",
+  "packet.privacy_note": "آپ کے براؤزر میں مقامی طور پر تیار کیا گیا۔ صرف عوامی اسکیم حوالہ جات — کوئی ذاتی ڈیٹا یا جوابات نہیں۔",
+  "packet.include_qr": "جوابات سے پاک تصدیقی QR شامل کریں (#receipt=)",
+  "packet.schemes_heading": "منتخب کردہ اسکیمیں",
+  "packet.documents_heading": "دستاویزات کی فہرست (بغیر تکرار)",
+  "packet.no_documents": "منتخب کردہ اسکیموں میں کوئی تصدیقی دستاویزات درج نہیں ہیں۔",
+  "packet.no_schemes": "کیس پیکٹ بنانے کے لیے کم از کم ایک اسکیم منتخب کریں۔",
+  "packet.source_label": "سرکاری ماخذ",
+  "packet.clauses_label": "قانونی دفعات",
+  "packet.for_schemes": "متعلقہ اسکیمیں",
+  "packet.qr_heading": "جوابات سے پاک تصدیقی QR",
+  "packet.qr_privacy_note": "صرف اسکیم آئی ڈیز، دستاویزات کی تعداد اور وقت محفوظ کرتا ہے — اہلیت کے جوابات نہیں۔",
+  "packet.print_button": "پیکٹ پرنٹ کریں",
+  "packet.download_button": "HTML ڈوزیئر ڈاؤن لوڈ کریں"
 }
