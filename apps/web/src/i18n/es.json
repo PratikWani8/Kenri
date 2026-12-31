@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "Válido (clave de confianza)",
   "receipt.batch_status_embedded_ok": "Válido (solo clave incrustada; firmante no confiable)",
   "receipt.batch_status_invalid": "Firma no válida o recibo alterado",
-  "receipt.batch_status_parse_failed": "Formato de recibo o clave no válido"
+  "receipt.batch_status_parse_failed": "Formato de recibo o clave no válido",
+  "packet.heading": "Generador de expedientes",
+  "packet.description": "Combina varios programas guardados en un único dossier imprimible y sin respuestas directamente en tu navegador.",
+  "packet.privacy_note": "Generado localmente en tu navegador. Contiene solo referencias públicas — sin respuestas ni datos personales.",
+  "packet.include_qr": "Incluir QR de verificación sin respuestas (#receipt=)",
+  "packet.schemes_heading": "Programas seleccionados",
+  "packet.documents_heading": "Lista de documentos sin duplicados",
+  "packet.no_documents": "No hay documentos de verificación en los programas seleccionados.",
+  "packet.no_schemes": "Selecciona al menos un programa para crear el expediente.",
+  "packet.source_label": "Fuente oficial",
+  "packet.clauses_label": "Cláusulas legales",
+  "packet.for_schemes": "Requerido por",
+  "packet.qr_heading": "QR de verificación sin respuestas",
+  "packet.qr_privacy_note": "Codifica solo IDs de programas, cantidad de documentos y fecha — nunca respuestas.",
+  "packet.print_button": "Imprimir expediente",
+  "packet.download_button": "Descargar dossier HTML"
 }
