@@ -554,5 +554,8 @@
   "diff.changed_criteria": "बदले हुए मानदंड",
   "diff.missing_inputs": "अनुपलब्ध इनपुट",
   "diff.none": "कोई नहीं",
-  "diff.errors_heading": "संरचित संकलन / मूल्यांकन त्रुटियां"
+  "diff.errors_heading": "संरचित संकलन / मूल्यांकन त्रुटियां",
+  "diff.persona_low": "आधारभूत (न्यूनतम मान)",
+  "diff.persona_high": "आधारभूत (उच्च मान)",
+  "diff.persona_missing": "अपूर्ण परिवार (अनुपलब्ध इनपुट)"
 }
