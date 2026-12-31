@@ -100,6 +100,25 @@ test("life-event presets fill the shared profile without leaving the tab", () =>
 
   const lowIncome = applyLifeEventPreset(EMPTY_PROFILE, "low_income");
   assert.equal(lowIncome.incomeBand, "under_16k");
+
+  const switched = applyLifeEventPreset(
+    {
+      ...EMPTY_PROFILE,
+      region: "Canada",
+      incomeCurrency: "CAD",
+      student: "yes",
+      incomeBand: "under_16k",
+      incomeAmount: "12000",
+    },
+    "turning_75",
+  );
+  assert.equal(switched.region, "Canada");
+  assert.equal(switched.incomeCurrency, "CAD");
+  assert.equal(switched.age, "75");
+  assert.equal(switched.senior, "yes");
+  assert.equal(switched.student, "");
+  assert.equal(switched.incomeBand, "");
+  assert.equal(switched.incomeAmount, "");
 });
 
 test("unanswered age stays unknown even when senior is yes", () => {

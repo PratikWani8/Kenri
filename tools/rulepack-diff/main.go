@@ -117,28 +117,6 @@ type jsonReport struct {
 	Error      string      `json:"error,omitempty"`
 }
 
-func structuralOf(r Report) []string {
-	// Structural lines precede all test lines; test lines start with a
-	// status keyword or are indented detail lines.
-	out := []string{}
-	for _, line := range r.Lines {
-		if isTestLine(line) {
-			break
-		}
-		out = append(out, line)
-	}
-	return out
-}
-
-func isTestLine(line string) bool {
-	for _, p := range []string{"CHANGED [", "ADDED TEST [", "REMOVED TEST [", "RENAMED TEST [", "  "} {
-		if strings.HasPrefix(line, p) {
-			return true
-		}
-	}
-	return false
-}
-
 func writeJSON(w io.Writer, r Report, oldPath, newPath string, diffErr error) error {
 	tests := r.Tests
 	if tests == nil {
@@ -146,7 +124,7 @@ func writeJSON(w io.Writer, r Report, oldPath, newPath string, diffErr error) er
 	}
 	out := jsonReport{
 		Old: oldPath, New: newPath,
-		Structural: structuralOf(r),
+		Structural: append([]string{}, r.Structural...),
 		Tests:      tests,
 		Summary:    jsonSummary{r.Gained, r.Lost, r.Changed, r.AddedTests, r.RemovedTests, r.RenamedTests},
 	}
@@ -189,7 +167,7 @@ func mdCode(s string) string { return mdCodeEscaper.Replace(s) }
 func writeMarkdown(w io.Writer, r Report, oldPath, newPath string, diffErr error) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Rulepack diff: `%s` -> `%s`\n\n", mdCode(oldPath), mdCode(newPath))
-	structural := structuralOf(r)
+	structural := r.Structural
 	b.WriteString("### Structure\n\n")
 	if len(structural) == 0 {
 		b.WriteString("No structural changes.\n")

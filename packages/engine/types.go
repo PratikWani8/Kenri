@@ -38,13 +38,14 @@ func (e EffectiveInterval) contains(asOf string) bool {
 
 // Criterion defines a single machine-checkable or authority-verified rule.
 type Criterion struct {
-	ID        string `json:"id" yaml:"id"`
-	Kind      string `json:"kind" yaml:"kind"` // require | exclude | verify
-	When      string `json:"when,omitempty" yaml:"when,omitempty"`
-	Source    string `json:"source" yaml:"source"`
-	Clause    string `json:"clause" yaml:"clause"`
-	ReasonKey string `json:"reason_key,omitempty" yaml:"reason_key,omitempty"`
-	TextKey   string `json:"text_key,omitempty" yaml:"text_key,omitempty"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	ID          string `json:"id" yaml:"id"`
+	Kind        string `json:"kind" yaml:"kind"` // require | exclude | verify
+	When        string `json:"when,omitempty" yaml:"when,omitempty"`
+	Source      string `json:"source" yaml:"source"`
+	Clause      string `json:"clause" yaml:"clause"`
+	ReasonKey   string `json:"reason_key,omitempty" yaml:"reason_key,omitempty"`
+	TextKey     string `json:"text_key,omitempty" yaml:"text_key,omitempty"`
 }
 
 // InputSpec declares an expected input field.

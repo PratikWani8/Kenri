@@ -259,11 +259,19 @@ func shiftISODate(raw string) []string {
 // operatorMutants flips one comparison operator at a time (< <-> <=, > <-> >=,
 // == <-> !=) while ignoring string literals.
 func operatorMutants(expr string) []opMutant {
+	return scanOperators(expr, true)
+}
+
+func scanOperators(expr string, escapes bool) []opMutant {
 	var out []opMutant
 	var quote byte
 	for i := 0; i < len(expr); i++ {
 		ch := expr[i]
 		if quote != 0 {
+			if escapes && ch == '\\' {
+				i++
+				continue
+			}
 			if ch == quote {
 				quote = 0
 			}
@@ -301,6 +309,11 @@ func operatorMutants(expr string) []opMutant {
 		} else if ch == '>' {
 			out = append(out, opMutant{from: ">", to: ">=", expr: expr[:i] + ">=" + expr[i+1:]})
 		}
+	}
+	// A literal path ending in a backslash is valid in the engine's
+	// original grammar. Retry that grammar if escapes left a quote open.
+	if quote != 0 && escapes {
+		return scanOperators(expr, false)
 	}
 	return out
 }

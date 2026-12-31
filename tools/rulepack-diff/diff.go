@@ -13,6 +13,7 @@ import (
 // Report is the outcome of diffing two rulepack documents: human-readable
 // lines plus the counters the CLI summary prints.
 type Report struct {
+	Structural   []string
 	Lines        []string
 	Gained       int
 	Lost         int
@@ -65,7 +66,8 @@ type MissingInputsChange struct {
 // that cannot be evaluated on either side is a broken diff, not "unchanged".
 func diffDocuments(oldDoc, newDoc *rpfile.Document) (Report, error) {
 	var r Report
-	r.Lines = append(r.Lines, structuralLines(oldDoc, newDoc)...)
+	r.Structural = structuralLines(oldDoc, newDoc)
+	r.Lines = append(r.Lines, r.Structural...)
 
 	oldTests := testsByName(oldDoc.Tests)
 	newTests := testsByName(newDoc.Tests)
@@ -307,10 +309,25 @@ func structuralLines(oldDoc, newDoc *rpfile.Document) []string {
 		lines = append(lines, fmt.Sprintf("STATUS: %s -> %s", o.Status, n.Status))
 	}
 
+	for _, field := range []struct{ name, before, after string }{
+		{"JURISDICTION", o.Jurisdiction, n.Jurisdiction},
+		{"AUTHORITY", o.Authority, n.Authority},
+		{"REVIEW_DUE", oldDoc.ReviewDue, newDoc.ReviewDue},
+		{"REVIEW_BY", oldDoc.ReviewBy, newDoc.ReviewBy},
+	} {
+		if field.before != field.after {
+			lines = append(lines, fmt.Sprintf("%s: %q -> %q", field.name, field.before, field.after))
+		}
+	}
+	lines = append(lines, diffByID("SOURCE", oldDoc.Sources, newDoc.Sources,
+		func(v rpfile.SourceMetadata) string { return v.ID },
+		func(v rpfile.SourceMetadata) string {
+			return fmt.Sprintf("title=%q url=%q retrieved=%q snapshot_sha256=%q", v.Title, v.URL, v.Retrieved, v.SnapshotSHA256)
+		})...)
 	lines = append(lines, diffByID("INPUT", o.Inputs, n.Inputs,
 		func(v engine.InputSpec) string { return v.ID },
 		func(v engine.InputSpec) string {
-			return fmt.Sprintf("type=%s currency=%s values=%v mutable=%v", v.Type, v.Currency, v.Values, v.Mutable)
+			return fmt.Sprintf("type=%s currency=%s values=%v mutable=%v ask=%q", v.Type, v.Currency, v.Values, v.Mutable, v.Ask)
 		})...)
 	lines = append(lines, diffByID("PARAMETER", o.Parameters, n.Parameters,
 		func(v engine.ParameterSpec) string { return v.ID },
@@ -323,7 +340,7 @@ func structuralLines(oldDoc, newDoc *rpfile.Document) []string {
 	lines = append(lines, diffByID("CRITERION", o.Criteria, n.Criteria,
 		func(v engine.Criterion) string { return v.ID },
 		func(v engine.Criterion) string {
-			return fmt.Sprintf("kind=%s when=%q source=%s clause=%s", v.Kind, v.When, v.Source, v.Clause)
+			return fmt.Sprintf("kind=%s when=%q source=%s clause=%s reason_key=%q description=%q text_key=%q", v.Kind, v.When, v.Source, v.Clause, v.ReasonKey, v.Description, v.TextKey)
 		})...)
 	lines = append(lines, diffByID("INTERACTION", o.Interactions, n.Interactions,
 		func(v engine.Interaction) string {

@@ -6,8 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SynthReaper/Kenri/apps/monitor"
@@ -115,8 +118,12 @@ func runFreshness(
 		fetcher = monitor.NewFetcher(hosts)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 	return checkFreshnessWithOptions(
-		context.Background(),
+		ctx,
 		fs.Arg(0),
 		now,
 		fetcher,
@@ -175,8 +182,37 @@ func checkFreshnessWithOptions(
 		Findings:  make([]freshnessFinding, 0, len(files)),
 	}
 
-	for _, path := range files {
-		doc, err := rpfile.Load(path)
+	// Batch across rulepacks so repeated URLs share a fetch and a host delay.
+	type loaded struct {
+		doc *rpfile.Document
+		err error
+	}
+	docs := make([]loaded, len(files))
+	var urls []string
+	for i, path := range files {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, ctx.Err())
+			return 1
+		}
+		docs[i].doc, docs[i].err = rpfile.Load(path)
+		if fetcher != nil && docs[i].err == nil {
+			for _, src := range docs[i].doc.Sources {
+				urls = append(urls, src.URL)
+			}
+		}
+	}
+	observations := map[string]monitor.Observation{}
+	if len(urls) > 0 {
+		for _, obs := range monitor.CheckURLs(ctx, fetcher, urls, 4, 250*time.Millisecond) {
+			observations[obs.URL] = obs
+		}
+	}
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, ctx.Err())
+		return 1
+	}
+	for i, path := range files {
+		doc, err := docs[i].doc, docs[i].err
 		if err != nil {
 			fmt.Fprintf(stderr, "load %s: %v\n", path, err)
 			report.Findings = append(report.Findings, freshnessFinding{
@@ -247,12 +283,9 @@ func checkFreshnessWithOptions(
 		// Offline checks never make HTTP requests.
 		if fetcher != nil {
 			for _, source := range doc.Sources {
-				alert, err := monitor.CheckSourceDiff(
-					ctx,
-					fetcher,
-					source.URL,
-					source.SnapshotSHA256,
-				)
+				obs := observations[strings.TrimSpace(source.URL)]
+				alert, err := monitor.CheckSourceDiff(ctx, observedDigest{obs}, source.URL, source.SnapshotSHA256)
+				alert.RedirectInfo = obs.RedirectInfo
 
 				if err != nil {
 					fmt.Fprintf(
@@ -316,4 +349,14 @@ func checkFreshnessWithOptions(
 	}
 
 	return 0
+}
+
+// observedDigest reuses the monitor's digest validation and comparison without another request.
+type observedDigest struct{ monitor.Observation }
+
+func (o observedDigest) FetchDigest(context.Context, string) (string, error) {
+	if o.Status != "ok" {
+		return "", fmt.Errorf("source check failed: %s", o.Status)
+	}
+	return o.Digest, nil
 }

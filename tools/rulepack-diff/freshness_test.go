@@ -441,3 +441,35 @@ func TestFreshnessExplainsPermanentRedirectWithUnchangedDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshnessCancelled(t *testing.T) {
+	root := writeFreshnessFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, stderr bytes.Buffer
+	if code := checkFreshnessWithOptions(ctx, root, time.Now(), testDigestFetcher{}, freshnessOptions{}, &out, &stderr); code != 1 || !strings.Contains(stderr.String(), "context canceled") {
+		t.Fatalf("code=%d stderr=%s", code, stderr.String())
+	}
+}
+
+type countingDigest struct{ calls int }
+
+func (f *countingDigest) FetchDigest(context.Context, string) (string, error) {
+	f.calls++
+	return monitor.NormalizeAndHash("Income cap: 800000"), nil
+}
+func TestFreshnessSharesFetchAcrossVersions(t *testing.T) {
+	root := writeFreshnessFixture(t)
+	data, err := os.ReadFile(filepath.Join(root, "0.1.0.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "0.2.0.yaml"), bytes.ReplaceAll(data, []byte("0.1.0"), []byte("0.2.0")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	f := &countingDigest{}
+	if code := checkFreshnessWithOptions(context.Background(), root, time.Now(), f, freshnessOptions{}, &out, &stderr); code != 0 || f.calls != 1 || !strings.Contains(out.String(), "rulepacks=2") {
+		t.Fatalf("code=%d calls=%d %s %s", code, f.calls, out.String(), stderr.String())
+	}
+}

@@ -120,6 +120,10 @@ func yamlQuote(value string) string {
 // rulepack-test can validate straight away. It refuses to overwrite any
 // file that already exists. Generated dates are relative to now in UTC.
 func scaffold(root, jur, slug string, meta metadata, now time.Time) (string, error) {
+	return scaffoldWithWriter(root, jur, slug, meta, now, writeNewFile)
+}
+
+func scaffoldWithWriter(root, jur, slug string, meta metadata, now time.Time, write func(string, string) error) (string, error) {
 	if err := validateSlug("jurisdiction", jur); err != nil {
 		return "", err
 	}
@@ -130,7 +134,7 @@ func scaffold(root, jur, slug string, meta metadata, now time.Time) (string, err
 		return "", err
 	}
 	dir := filepath.Join(root, "rulepacks", jur, "draft", slug)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", fmt.Errorf("mkdir: %w", err)
 	}
 	files := []struct {
@@ -141,11 +145,37 @@ func scaffold(root, jur, slug string, meta metadata, now time.Time) (string, err
 		{"scheme.yaml", schemeYAML(jur, slug, meta)},
 		{"0.1.0.yaml", starterRulepackYAML(jur, slug, meta, now)},
 	}
+	mkdirErr := os.Mkdir(dir, 0755)
+	if mkdirErr != nil && !os.IsExist(mkdirErr) {
+		return "", mkdirErr
+	}
+	var created []string
+	complete := false
+	defer func() {
+		if !complete {
+			for _, path := range created {
+				_ = os.Remove(path)
+			}
+			if mkdirErr == nil {
+				_ = os.Remove(dir)
+			}
+		}
+	}()
 	for _, f := range files {
-		if err := writeNewFile(filepath.Join(dir, f.name), f.content); err != nil {
+		if _, err := os.Lstat(filepath.Join(dir, f.name)); err == nil {
+			return "", fmt.Errorf("write %s: %w", f.name, os.ErrExist)
+		} else if !os.IsNotExist(err) {
 			return "", err
 		}
 	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if err := write(path, f.content); err != nil {
+			return "", err
+		}
+		created = append(created, path)
+	}
+	complete = true
 	return dir, nil
 }
 
@@ -158,9 +188,11 @@ func writeNewFile(path, content string) error {
 	}
 	if _, err := f.WriteString(content); err != nil {
 		f.Close()
+		_ = os.Remove(path)
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
 	return nil

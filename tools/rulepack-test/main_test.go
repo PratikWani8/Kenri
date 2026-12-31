@@ -220,3 +220,11 @@ func TestSurvivingMutantsNilDocumentSafe(t *testing.T) {
 		t.Fatalf("expected zero stats for nil document, got %+v", stats)
 	}
 }
+
+func TestOperatorMutantsEscapedQuotes(t *testing.T) {
+	for _, expr := range []string{`"a\" >= b" == x`, `'a\' >= b' == x`, `"a\\" == x`} {
+		if got := operatorMutants(expr); len(got) != 1 || got[0].from != "==" {
+			t.Errorf("%s: %+v", expr, got)
+		}
+	}
+}

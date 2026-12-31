@@ -291,3 +291,37 @@ func TestParseArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestScaffoldPreflightsLastFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "rulepacks", "uk", "draft", "example")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "0.1.0.yaml"), []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scaffold(root, "uk", "example", defaultMetadata(), testNow); err == nil {
+		t.Fatal("expected conflict")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "0.1.0.yaml" {
+		t.Fatalf("partial files: %v %v", entries, err)
+	}
+}
+
+func TestRollbackOnSecondWrite(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, content string) error {
+		if filepath.Base(path) == "scheme.yaml" {
+			return os.ErrPermission
+		}
+		return writeNewFile(path, content)
+	}
+	if _, err := scaffoldWithWriter(root, "uk", "example", defaultMetadata(), testNow, write); err != os.ErrPermission {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "rulepacks", "uk", "draft", "example")); !os.IsNotExist(err) {
+		t.Fatalf("partial directory remains: %v", err)
+	}
+}

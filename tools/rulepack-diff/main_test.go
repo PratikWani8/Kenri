@@ -225,14 +225,14 @@ func TestCLIArgumentErrors(t *testing.T) {
 	}
 }
 
-func TestStructuralOfStopsAtTestLines(t *testing.T) {
-	r := Report{Lines: []string{"VERSION: a -> b", "CHANGED PARAMETER x: 1 -> 2", "ADDED TEST [t]", "  CRITERION [t] c: true -> false"}}
-	if got := structuralOf(r); len(got) != 2 {
-		t.Errorf("structuralOf = %v", got)
+func TestStructuralOutputDoesNotParseText(t *testing.T) {
+	r := Report{Lines: []string{"VERSION: stale"}, Structural: []string{"  preserved"}}
+	var buf bytes.Buffer
+	if err := writeJSON(&buf, r, "a", "b", nil); err != nil {
+		t.Fatal(err)
 	}
-	r = Report{Lines: []string{"  CRITERION [t] c: true -> false"}}
-	if got := structuralOf(r); len(got) != 0 {
-		t.Errorf("structuralOf = %v", got)
+	if !strings.Contains(buf.String(), "  preserved") || strings.Contains(buf.String(), "stale") {
+		t.Fatal(buf.String())
 	}
 	if got := mdEscape("a|b`c"); got != "a\\|b\\`c" {
 		t.Errorf("mdEscape = %q", got)
@@ -320,5 +320,29 @@ func TestMarkdownEscapesAngleBracketsInPlainTextNotCodeSpans(t *testing.T) {
 	}
 	if strings.Contains(out, "criterion `&lt;tag&gt;`:") {
 		t.Errorf("code span should not HTML-escape <tag>:\n%s", out)
+	}
+}
+
+func TestDiffBlockDescriptionOnly(t *testing.T) {
+	for _, style := range []string{"|", ">"} {
+		t.Run(style, func(t *testing.T) {
+			pack := func(detail string) string {
+				path := writePack(t, "pack.yaml", "200", "true")
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				description := "    description: " + style + "\n      Income limit\n      " + detail + "\n"
+				updated := strings.Replace(string(body), "    kind: exclude", description+"    kind: exclude", 1)
+				if err := os.WriteFile(path, []byte(updated), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			code, out, stderr := run(pack("before"), pack("after"))
+			if code != 0 || !strings.Contains(out, "CHANGED CRITERION income-cap") || !strings.Contains(out, "before") || !strings.Contains(out, "after") {
+				t.Fatalf("code=%d output=%s stderr=%s", code, out, stderr)
+			}
+		})
 	}
 }

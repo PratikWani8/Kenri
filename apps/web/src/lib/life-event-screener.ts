@@ -220,7 +220,12 @@ export function applyLifeEventPreset(
   profile: LifeEventProfile,
   lifeEvent: LifeEventId,
 ): LifeEventProfile {
-  const next = { ...profile, lifeEvent };
+  const next: LifeEventProfile = {
+    ...EMPTY_PROFILE,
+    region: profile.region,
+    incomeCurrency: profile.incomeCurrency,
+    lifeEvent,
+  };
   if (lifeEvent === "turning_75") {
     return { ...next, age: "75", senior: "yes" };
   }

@@ -15,7 +15,27 @@ import {
   detectQrScanSupport, getBarcodeDetectorConstructor, type QrScanSupport,
 } from "../lib/receipt-capabilities";
 import { decryptCaseworkerReceipt, generateCaseworkerKeyPair } from "../lib/caseworker-keys";
+import {
+  MAX_BATCH_RECEIPTS,
+  verifyReceiptBatch,
+  type BatchReceiptStatus,
+  type BatchReceiptVerificationSummary,
+} from "../lib/batch-receipt-verify";
 import { useI18n } from "./locale-provider";
+
+const BATCH_STATUS_KEYS: Record<BatchReceiptStatus, string> = {
+  trusted_ok: "receipt.batch_status_trusted_ok",
+  embedded_ok: "receipt.batch_status_embedded_ok",
+  invalid: "receipt.batch_status_invalid",
+  parse_failed: "receipt.batch_status_parse_failed",
+};
+
+const OUTCOME_LABEL_KEYS: Record<string, string> = {
+  eligible: "timeline.outcome_eligible",
+  ineligible: "timeline.outcome_ineligible",
+  needs_info: "timeline.outcome_needs_info",
+  not_in_force: "timeline.outcome_not_in_force",
+};
 
 export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () => void }) {
   const { t } = useI18n();
@@ -34,7 +54,13 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
   const [envelopeText, setEnvelopeText] = useState("");
   const [decryptMessageKey, setDecryptMessageKey] = useState("");
   const [generatedKeys, setGeneratedKeys] = useState<{ publicJwk: string; privateJwk: string } | null>(null);
+  const [batchInput, setBatchInput] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchSummary, setBatchSummary] = useState<BatchReceiptVerificationSummary | null>(null);
+  const [batchMessageKey, setBatchMessageKey] = useState("");
   const verifyRevision = useRef(0);
+  const batchRevision = useRef(0);
+  const batchRunIdRef = useRef(0);
   const trustedKeyRef = useRef(trustedKey);
   trustedKeyRef.current = trustedKey;
   const onFragmentLoadedRef = useRef(onFragmentLoaded);
@@ -257,6 +283,31 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
     }
   }
 
+  async function verifyBatch() {
+    const revision = ++batchRevision.current;
+    const runId = ++batchRunIdRef.current;
+    setBatchMessageKey("");
+    setBatchSummary(null);
+    if (!batchInput.trim()) {
+      setBatchMessageKey("receipt.batch_empty");
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const summary = await verifyReceiptBatch(batchInput, trustedKeyRef.current, MAX_BATCH_RECEIPTS);
+      if (revision !== batchRevision.current) return;
+      if (summary.total === 0) {
+        setBatchMessageKey("receipt.batch_empty");
+        return;
+      }
+      setBatchSummary(summary);
+    } finally {
+      if (runId === batchRunIdRef.current) {
+        setBatchBusy(false);
+      }
+    }
+  }
+
   return (
     <div className="receipt-verifier">
       <p className="muted">{t("receipt.verify_description")}</p>
@@ -308,8 +359,11 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
           value={trustedKey}
           onChange={(event) => {
             verifyRevision.current += 1;
+            batchRevision.current += 1;
             setTrustedKey(event.target.value);
             setVerificationKey("");
+            setBatchSummary(null);
+            setBatchMessageKey("");
           }}
           rows={3}
           autoComplete="off"
@@ -319,6 +373,69 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
         <button type="button" className="secondary" disabled={busy || !receiptJson.trim()} onClick={() => void verifySerialized(receiptJson)}>{t("receipt.verify_button")}</button>
       </div>
       <p role="status">{verificationKey ? t(verificationKey) : ""}</p>
+      <details>
+        <summary>{t("receipt.batch_heading")}</summary>
+        <p className="muted">{t("receipt.batch_description")}</p>
+        <label className="question">
+          {t("receipt.batch_input_label")}
+          <textarea
+            value={batchInput}
+            onChange={(event) => {
+              batchRevision.current += 1;
+              setBatchInput(event.target.value);
+              setBatchSummary(null);
+              setBatchMessageKey("");
+            }}
+            rows={6}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || batchBusy || !batchInput.trim()}
+            onClick={() => void verifyBatch()}
+          >
+            {t("receipt.batch_verify_button")}
+          </button>
+        </div>
+        <p role="status">
+          {batchMessageKey
+            ? t(batchMessageKey)
+            : batchSummary
+              ? t("receipt.batch_summary")
+                  .replace("{total}", String(batchSummary.total))
+                  .replace("{passed}", String(batchSummary.passed))
+                  .replace("{failed}", String(batchSummary.failed))
+              : ""}
+        </p>
+        {batchSummary && batchSummary.truncated > 0 && (
+          <p className="muted">
+            {t("receipt.batch_truncated")
+              .replace("{max}", String(MAX_BATCH_RECEIPTS))
+              .replace("{skipped}", String(batchSummary.truncated))}
+          </p>
+        )}
+        {batchSummary && batchSummary.results.length > 0 && (
+          <ul className="batch-receipt-results">
+            {batchSummary.results.map((item) => (
+              <li key={`${item.index}-${item.status}`}>
+                <strong>#{item.index}</strong>
+                {item.schemeId
+                  ? ` (${item.schemeId}${
+                      item.outcome
+                        ? ` · ${Object.hasOwn(OUTCOME_LABEL_KEYS, item.outcome) ? t(OUTCOME_LABEL_KEYS[item.outcome]) : item.outcome}`
+                        : ""
+                    })`
+                  : ""}:{" "}
+                {t(BATCH_STATUS_KEYS[item.status])}
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
       <details>
         <summary>{t("receipt.decrypt_heading")}</summary>
         <p className="muted">{t("receipt.decrypt_description")}</p>

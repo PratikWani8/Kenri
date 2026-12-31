@@ -265,6 +265,20 @@ func Load(path string) (*Document, error) {
 					cur.Source = unquote(v)
 				case "clause":
 					cur.Clause = unquote(v)
+				case "description":
+					if strings.HasPrefix(v, "|") || strings.HasPrefix(v, ">") {
+						keyIndent := indent
+						if strings.HasPrefix(trimmed, "- ") {
+							keyIndent += 2
+						}
+						value, last, err := descriptionBlock(lines, idx, keyIndent, v)
+						if err != nil {
+							return nil, fmt.Errorf("%s:%d: description: %w", path, idx+1, err)
+						}
+						cur.Description, idx = value, last
+					} else {
+						cur.Description = unquote(v)
+					}
 				case "reason_key":
 					cur.ReasonKey = unquote(v)
 				case "text_key":
@@ -668,6 +682,60 @@ func stripComment(s string) string {
 		}
 	}
 	return s
+}
+
+// descriptionBlock consumes raw lines before comment removal or key parsing.
+// Return the last consumed index so Load still sees the next sibling.
+func descriptionBlock(lines []string, header, parent int, style string) (string, int, error) {
+	switch style {
+	case "|", "|-", "|+", ">", ">-", ">+":
+	default:
+		return "", header, fmt.Errorf("unsupported block indicator %q", style)
+	}
+	var out strings.Builder
+	last, base, breaks := header, 0, 0
+	previousIndented := false
+	for i := header + 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			if i < len(lines)-1 {
+				breaks++
+			}
+			last = i
+			continue
+		}
+		indent := countIndent(line)
+		if indent <= parent {
+			break
+		}
+		if base == 0 {
+			base = indent
+		}
+		if indent < base {
+			return "", header, fmt.Errorf("inconsistent indentation on line %d", i+1)
+		}
+		// Fold only adjacent ordinary lines. Preserve breaks around indented text.
+		if style[0] == '>' && out.Len() > 0 && !previousIndented && indent == base {
+			if breaks == 1 {
+				out.WriteByte(' ')
+			}
+			breaks--
+		}
+		out.WriteString(strings.Repeat("\n", breaks))
+		out.WriteString(line[base:])
+		previousIndented = indent > base
+		last = i
+		breaks = 1
+		if i == len(lines)-1 {
+			breaks = 0
+		}
+	}
+	if strings.HasSuffix(style, "+") {
+		out.WriteString(strings.Repeat("\n", breaks))
+	} else if !strings.HasSuffix(style, "-") && out.Len() > 0 && breaks > 0 {
+		out.WriteByte('\n')
+	}
+	return out.String(), last, nil
 }
 
 func countIndent(s string) int {

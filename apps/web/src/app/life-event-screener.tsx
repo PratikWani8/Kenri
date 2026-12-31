@@ -220,11 +220,14 @@ export function LifeEventScreener() {
   }
 
   function chooseLifeEvent(lifeEvent: LifeEventId) {
-    setProfile((current) =>
-      current.lifeEvent === lifeEvent
-        ? { ...current, lifeEvent: "" }
-        : applyLifeEventPreset(current, lifeEvent),
-    );
+    const next =
+      profile.lifeEvent === lifeEvent
+        ? { ...profile, lifeEvent: "" as LifeEventId }
+        : applyLifeEventPreset(profile, lifeEvent);
+    setProfile(next);
+    if (reuseInTab) {
+      saveScreenerPrefill(next);
+    }
     setResult(null);
     setEvalError("");
   }

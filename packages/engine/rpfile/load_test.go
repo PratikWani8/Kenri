@@ -4,6 +4,7 @@ import (
 	"github.com/SynthReaper/Kenri/packages/engine"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -230,5 +231,47 @@ func TestReviewDeadline(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestCriterionDescriptionBlocks(t *testing.T) {
+	for _, tc := range []struct{ header, want string }{
+		{"|", "one\n# two\n\n  nested\n- three\n"},
+		{">-", "one # two\n\n  nested\n- three"},
+		{"|+", "one\n# two\n\n  nested\n- three\n\n"},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "pack.yaml")
+			body := "id: example\ncriteria:\n  - description: " + tc.header + " # note\n      one\n      # two\n\n        nested\n      - three\n\n    id: first\n  - id: second\n    description: \"|\"\n"
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := doc.Rulepack.Criteria
+			if len(c) != 2 || c[0].ID != "first" || c[0].Description != tc.want || c[1].Description != "|" {
+				t.Fatalf("criteria: %+v, want first description %q", c, tc.want)
+			}
+		})
+	}
+}
+
+func TestDescriptionBlockBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		style, body, want string
+		invalid           bool
+	}{
+		{">", "  first\n  second\n\n  third\n", "first second\nthird\n", false},
+		{"|", "  no newline", "no newline", false},
+		{"|", "  first\n second", "", true},
+		{"|2", "  unsupported", "", true},
+	} {
+		lines := strings.Split("description: "+tc.style+"\n"+tc.body, "\n")
+		got, _, err := descriptionBlock(lines, 0, 0, tc.style)
+		if (err != nil) != tc.invalid || got != tc.want {
+			t.Errorf("%s %q: got %q, err=%v", tc.style, tc.body, got, err)
+		}
 	}
 }

@@ -289,3 +289,23 @@ func TestDiffNotInForceAndRemovedTestsSkipDetailNoise(t *testing.T) {
 		t.Errorf("changed=%d\n%s", report.Changed, joined)
 	}
 }
+
+func TestStructuralMetadata(t *testing.T) {
+	a, b := doc(1, nil), doc(1, nil)
+	b.ReviewDue = "2027-01-01"
+	b.Rulepack.Jurisdiction = "XX"
+	b.Rulepack.Authority = "Office"
+	b.Rulepack.Inputs[0].Ask = "Age?"
+	b.Rulepack.Criteria[0].ReasonKey = "reason"
+	b.Rulepack.Criteria[0].Description = "details"
+	b.Sources = []rpfile.SourceMetadata{{ID: "notice", URL: "https://example.org"}}
+	r, err := diffDocuments(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"REVIEW_DUE", "JURISDICTION", "AUTHORITY", "ask=", "reason_key=", "description=", "ADDED SOURCE notice"} {
+		if !strings.Contains(strings.Join(r.Structural, "\n"), key) {
+			t.Errorf("missing %s in %v", key, r.Structural)
+		}
+	}
+}
