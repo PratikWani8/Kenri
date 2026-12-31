@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "Valid (trusted key)",
   "receipt.batch_status_embedded_ok": "Valid (embedded key only — signer not trusted)",
   "receipt.batch_status_invalid": "Invalid signature or altered receipt",
-  "receipt.batch_status_parse_failed": "Invalid receipt or key format"
+  "receipt.batch_status_parse_failed": "Invalid receipt or key format",
+  "packet.heading": "Case Packet Builder",
+  "packet.description": "Combine multiple saved schemes into one printable, answer-free dossier directly in your browser.",
+  "packet.privacy_note": "Generated locally in your browser. Contains public scheme references only — no eligibility answers or personal data.",
+  "packet.include_qr": "Include answer-free verification QR (#receipt=)",
+  "packet.schemes_heading": "Selected schemes",
+  "packet.documents_heading": "Deduplicated document checklist",
+  "packet.no_documents": "No verification documents are listed in the selected schemes.",
+  "packet.no_schemes": "Select at least one scheme to build a case packet.",
+  "packet.source_label": "Official source",
+  "packet.clauses_label": "Legal clauses",
+  "packet.for_schemes": "Used by",
+  "packet.qr_heading": "Answer-free verification QR",
+  "packet.qr_privacy_note": "Encodes only scheme IDs, document count, and timestamp — never eligibility answers.",
+  "packet.print_button": "Print packet",
+  "packet.download_button": "Download HTML dossier"
 }
