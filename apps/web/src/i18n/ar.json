@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "صالح (مفتاح موثوق)",
   "receipt.batch_status_embedded_ok": "صالح (المفتاح المضمّن فقط — المُوقّع غير موثوق)",
   "receipt.batch_status_invalid": "توقيع غير صالح أو إيصال معدّل",
-  "receipt.batch_status_parse_failed": "تنسيق إيصال أو مفتاح غير صالح"
+  "receipt.batch_status_parse_failed": "تنسيق إيصال أو مفتاح غير صالح",
+  "packet.heading": "منشئ ملف الطلب",
+  "packet.description": "اجمع عدة برامج محفوظة في ملف واحد قابل للطباعة وخالٍ من الإجابات مباشرة داخل متصفحك.",
+  "packet.privacy_note": "تم الإنشاء محليًا في متصفحك. يحتوي على مراجع عامة فقط — دون أي إجابات أهلية أو بيانات شخصية.",
+  "packet.include_qr": "تضمين رمز QR للتحقق دون إجابات (#receipt=)",
+  "packet.schemes_heading": "البرامج المحددة",
+  "packet.documents_heading": "قائمة المستندات (دون تكرار)",
+  "packet.no_documents": "لا توجد مستندات تحقق مدرجة في البرامج المحددة.",
+  "packet.no_schemes": "اختر برنامجًا واحدًا على الأقل لإنشاء ملف الطلب.",
+  "packet.source_label": "المصدر الرسمي",
+  "packet.clauses_label": "البنود القانونية",
+  "packet.for_schemes": "مطلوب لـ",
+  "packet.qr_heading": "رمز QR للتحقق دون إجابات",
+  "packet.qr_privacy_note": "يُرمّز فقط معرّفات البرامج وعدد المستندات والوقت — دون أي إجابات أهلية.",
+  "packet.print_button": "طباعة الملف",
+  "packet.download_button": "تنزيل ملف HTML"
 }
