@@ -568,5 +568,20 @@
   "receipt.batch_status_trusted_ok": "বৈধ (বিশ্বস্ত কী)",
   "receipt.batch_status_embedded_ok": "বৈধ (শুধু সংযুক্ত কী — স্বাক্ষরকারী বিশ্বস্ত নয়)",
   "receipt.batch_status_invalid": "অবৈধ স্বাক্ষর বা পরিবর্তিত রসিদ",
-  "receipt.batch_status_parse_failed": "অবৈধ রসিদ বা কী ফরম্যাট"
+  "receipt.batch_status_parse_failed": "অবৈধ রসিদ বা কী ফরম্যাট",
+  "packet.heading": "কেস প্যাকেট বিল্ডার",
+  "packet.description": "আপনার ব্রাউজারেই একাধিক সংরক্ষিত প্রকল্পকে একটি প্রিন্ট-যোগ্য, উত্তর-মুক্ত ডসিয়ারে একত্রিত করুন।",
+  "packet.privacy_note": "আপনার ব্রাউজারে স্থানীয়ভাবে তৈরি। শুধুমাত্র সার্বজনীন প্রকল্প তথ্য — কোনো যোগ্যতার উত্তর বা ব্যক্তিগত ডেটা নেই।",
+  "packet.include_qr": "উত্তর-মুক্ত যাচাইকরণ QR অন্তর্ভুক্ত করুন (#receipt=)",
+  "packet.schemes_heading": "নির্বাচিত প্রকল্পসমূহ",
+  "packet.documents_heading": "নথিপত্রের তালিকা (অনুলিপিমুক্ত)",
+  "packet.no_documents": "নির্বাচিত প্রকল্পগুলোতে কোনো যাচাইকরণ নথি তালিকাভুক্ত নেই।",
+  "packet.no_schemes": "কেস প্যাকেট তৈরি করতে অন্তত একটি প্রকল্প নির্বাচন করুন।",
+  "packet.source_label": "অফিশিয়াল উৎস",
+  "packet.clauses_label": "আইনি ধারা",
+  "packet.for_schemes": "প্রযোজ্য প্রকল্প",
+  "packet.qr_heading": "উত্তর-মুক্ত যাচাইকরণ QR",
+  "packet.qr_privacy_note": "শুধুমাত্র প্রকল্প আইডি, নথির সংখ্যা ও সময় এনকোড করে — কোনো ব্যক্তিগত উত্তর নয়।",
+  "packet.print_button": "প্যাকেট প্রিন্ট করুন",
+  "packet.download_button": "HTML ডসিয়ার ডাউনলোড করুন"
 }
