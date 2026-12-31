@@ -1,6 +1,6 @@
 import type { WasmDecision } from "./wasm-engine.ts";
 
-export type DiffSection = "inputs" | "parameters" | "derived" | "criteria";
+export type DiffSection = "effective" | "inputs" | "parameters" | "derived" | "criteria";
 export type DiffChangeKind = "added" | "removed" | "modified";
 
 export interface RulepackDiffItem {
@@ -23,6 +23,7 @@ export interface RulepackDiffResult {
 export interface SimulationPersona {
   id: string;
   label: string;
+  labelKey?: string;
   source: "test_case" | "synthetic";
   asOf: string;
   inputs: Record<string, unknown>;
@@ -79,7 +80,11 @@ export type RulepackEvaluator = (
   asOf: string,
 ) => { ok: true; decision: WasmDecision } | { ok: false; error: RulepackDiffError };
 
-const DIFF_SECTIONS: readonly DiffSection[] = ["inputs", "parameters", "derived", "criteria"];
+const DIFF_SECTIONS: readonly Exclude<DiffSection, "effective">[] = ["inputs", "parameters", "derived", "criteria"];
+
+function hasRulepack(spec: Record<string, unknown> | null | undefined): spec is Record<string, unknown> {
+  return isRecord(spec) && Object.keys(spec).length > 0;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -120,6 +125,25 @@ export function diffRulepacks(
   let addedCount = 0;
   let removedCount = 0;
   let modifiedCount = 0;
+
+  const activeEff = hasRulepack(active) && isRecord(active.effective) ? active.effective : undefined;
+  const draftEff = hasRulepack(draft) && isRecord(draft.effective) ? draft.effective : undefined;
+  if (activeEff || draftEff) {
+    if (!activeEff && draftEff) {
+      addedCount += 1;
+      items.push({ section: "effective", id: "effective", kind: "added", changedFields: Object.keys(draftEff).sort(), after: draftEff });
+    } else if (activeEff && !draftEff) {
+      removedCount += 1;
+      items.push({ section: "effective", id: "effective", kind: "removed", changedFields: Object.keys(activeEff).sort(), before: activeEff });
+    } else if (activeEff && draftEff) {
+      const keys = [...new Set([...Object.keys(activeEff), ...Object.keys(draftEff)])].sort();
+      const changedFields = keys.filter((k) => stableStringify(activeEff[k]) !== stableStringify(draftEff[k]));
+      if (changedFields.length > 0) {
+        modifiedCount += 1;
+        items.push({ section: "effective", id: "effective", kind: "modified", changedFields, before: activeEff, after: draftEff });
+      }
+    }
+  }
 
   for (const section of DIFF_SECTIONS) {
     const activeMap = indexById(active, section);
@@ -202,6 +226,7 @@ function syntheticValue(input: Record<string, unknown>, profile: "low" | "high")
   if (type === "enum" && Array.isArray(input.values) && input.values.length > 0) {
     return profile === "low" ? input.values[0] : input.values[input.values.length - 1];
   }
+  if (type.startsWith("list<")) return [];
   return profile === "low" ? "low" : "high";
 }
 
@@ -234,9 +259,9 @@ export function buildSyntheticPersonas(
     }
 
     const candidates: SimulationPersona[] = [
-      { id: "synthetic-baseline-low", label: "Baseline (low values)", source: "synthetic", asOf, inputs: lowInputs },
-      { id: "synthetic-baseline-high", label: "Baseline (high values)", source: "synthetic", asOf, inputs: highInputs },
-      { id: "synthetic-missing", label: "Incomplete household (missing inputs)", source: "synthetic", asOf, inputs: {} },
+      { id: "synthetic-baseline-low", label: "Baseline (low values)", labelKey: "diff.persona_low", source: "synthetic", asOf, inputs: lowInputs },
+      { id: "synthetic-baseline-high", label: "Baseline (high values)", labelKey: "diff.persona_high", source: "synthetic", asOf, inputs: highInputs },
+      { id: "synthetic-missing", label: "Incomplete household (missing inputs)", labelKey: "diff.persona_missing", source: "synthetic", asOf, inputs: {} },
     ];
     for (const p of candidates) {
       const key = `${p.asOf}|${stableStringify(p.inputs)}`;
@@ -245,6 +270,15 @@ export function buildSyntheticPersonas(
         personas.push(p);
       }
     }
+  } else if (personas.length === 0 && (hasRulepack(active) || hasRulepack(draft))) {
+    personas.push({
+      id: "synthetic-missing",
+      label: "Incomplete household (missing inputs)",
+      labelKey: "diff.persona_missing",
+      source: "synthetic",
+      asOf,
+      inputs: {},
+    });
   }
 
   return personas;
@@ -276,7 +310,7 @@ function findChangedCriteriaIds(
 }
 
 function extractCriterionIdFromError(message: string): string | undefined {
-  const match = /criterion\s+"?([a-zA-Z0-9_.-]+)"?/i.exec(message);
+  const match = /criterion(?:\s+id)?\s+"([^"]+)"/i.exec(message);
   return match?.[1];
 }
 
@@ -329,7 +363,8 @@ export function createWasmRulepackEvaluator(): RulepackEvaluator {
     }
     if (typeof parsed?.error === "string" && parsed.error.trim()) {
       const msg = parsed.error.trim();
-      const isCompile = /compile|parse|syntax|cycle|expression/i.test(msg);
+      const isRuntime = /must evaluate to bool|division by zero|overflow|missing input|invalid input/i.test(msg);
+      const isCompile = !isRuntime && /compile|parse|syntax|cycle|unexpected token|duplicate criterion|duplicate derived|when is required|unterminated/i.test(msg);
       return {
         ok: false,
         error: {
@@ -386,8 +421,8 @@ export function simulateRulepackImpact(
   const rows: PersonaImpactRow[] = [];
 
   for (const persona of personas) {
-    const activeRes = active ? evaluate(active, persona.inputs, persona.asOf) : undefined;
-    const draftRes = draft ? evaluate(draft, persona.inputs, persona.asOf) : undefined;
+    const activeRes = hasRulepack(active) ? evaluate(active, persona.inputs, persona.asOf) : undefined;
+    const draftRes = hasRulepack(draft) ? evaluate(draft, persona.inputs, persona.asOf) : undefined;
 
     const activeError = activeRes && !activeRes.ok ? { ...activeRes.error, side: "active" as const } : undefined;
     const draftError = draftRes && !draftRes.ok ? { ...draftRes.error, side: "draft" as const } : undefined;
