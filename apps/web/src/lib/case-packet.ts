@@ -69,14 +69,34 @@ function safeHref(url: string): string {
   return /^https:\/\//.test(url) ? escapeHtml(url) : "";
 }
 
-function extractVerifyDocuments(program: Pick<LiveProgram, "rulepack_spec">): {
+function extractSourceUrlMap(program: Pick<LiveProgram, "rulepack_spec">): Map<string, string> {
+  const map = new Map<string, string>();
+  const sources = program.rulepack_spec?.sources;
+  if (!Array.isArray(sources)) return map;
+  for (const item of sources) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = trimmed(rec.id);
+    const url = trimmed(rec.url);
+    if (id && /^https:\/\//.test(url)) {
+      map.set(id, url);
+    }
+  }
+  return map;
+}
+
+function extractVerifyDocuments(
+  program: Pick<LiveProgram, "rulepack_spec">,
+  sourceMap: Map<string, string>,
+): {
   id: string;
   label: string;
   clause?: string;
+  sourceUrl?: string;
 }[] {
   const criteria = program.rulepack_spec?.criteria;
   if (!Array.isArray(criteria)) return [];
-  const out: { id: string; label: string; clause?: string }[] = [];
+  const out: { id: string; label: string; clause?: string; sourceUrl?: string }[] = [];
   for (const item of criteria) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
@@ -85,7 +105,9 @@ function extractVerifyDocuments(program: Pick<LiveProgram, "rulepack_spec">): {
     if (!id) continue;
     const label = trimmed(rec.label) || trimmed(rec.description) || id.replace(/[_-]+/g, " ");
     const clause = trimmed(rec.clause) || undefined;
-    out.push({ id, label, ...(clause ? { clause } : {}) });
+    const sourceRef = trimmed(rec.source);
+    const sourceUrl = sourceRef ? sourceMap.get(sourceRef) : undefined;
+    out.push({ id, label, ...(clause ? { clause } : {}), ...(sourceUrl ? { sourceUrl } : {}) });
   }
   return out;
 }
@@ -129,7 +151,8 @@ export function buildCasePacket(
     const rpId = trimmed(program.rulepack_spec?.id);
     const rpVersion = trimmed(program.rulepack_spec?.version);
     const rulepackRef = rpId && rpVersion ? `${rpId}@${rpVersion}` : rpId;
-    const docs = extractVerifyDocuments(program);
+    const sourceMap = extractSourceUrlMap(program);
+    const docs = extractVerifyDocuments(program, sourceMap);
     const clauses = extractClauses(program);
     const safeSource = /^https:\/\//.test(trimmed(program.source)) ? trimmed(program.source) : "";
 
@@ -150,14 +173,15 @@ export function buildCasePacket(
     for (const doc of docs) {
       // Deduplicate strictly by normalized stable document ID — never by display label.
       const key = doc.id.toLowerCase();
+      const docSources = [doc.sourceUrl, scheme.source].filter((u): u is string => Boolean(u));
       const existing = docMap.get(key);
       if (existing) {
         if (!existing.schemeIds.includes(scheme.id)) existing.schemeIds.push(scheme.id);
         if (scheme.title && !existing.schemeTitles.includes(scheme.title)) {
           existing.schemeTitles.push(scheme.title);
         }
-        if (scheme.source && !existing.sources.includes(scheme.source)) {
-          existing.sources.push(scheme.source);
+        for (const src of docSources) {
+          if (!existing.sources.includes(src)) existing.sources.push(src);
         }
         if (doc.clause && !existing.clauses.includes(doc.clause)) {
           existing.clauses.push(doc.clause);
@@ -168,7 +192,7 @@ export function buildCasePacket(
           label: doc.label,
           schemeIds: [scheme.id],
           schemeTitles: scheme.title ? [scheme.title] : [],
-          sources: scheme.source ? [scheme.source] : [],
+          sources: [...new Set(docSources)],
           clauses: doc.clause ? [doc.clause] : [],
         });
       }
@@ -193,12 +217,51 @@ export function buildCasePacket(
   return packet;
 }
 
+/**
+ * Decodes an answer-free #receipt= case packet fragment back into its metadata payload.
+ * Returns null if the fragment is malformed or contains unexpected fields.
+ */
+export function decodeCasePacketFragment(fragment: string): CasePacketQrPayload | null {
+  const prefix = "#receipt=";
+  if (!fragment.startsWith(prefix)) return null;
+  try {
+    const b64 = fragment.slice(prefix.length).replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+    const parsed = JSON.parse(atob(b64 + pad)) as Partial<CasePacketQrPayload>;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.format !== "kenri-case-packet-v1" ||
+      !Array.isArray(parsed.scheme_ids) ||
+      typeof parsed.document_count !== "number" ||
+      typeof parsed.generated_at !== "string"
+    ) {
+      return null;
+    }
+    return parsed as CasePacketQrPayload;
+  } catch {
+    return null;
+  }
+}
+
 /** Encodes the packet's answer-free #receipt= fragment as an inline SVG QR code. */
 export function buildCasePacketQrSvg(qrFragment: string): string {
   const matrix = encodeQrMatrix(qrFragment);
   const path = qrMatrixToSvgPath(matrix.modules);
   const size = matrix.size + 8;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${size} ${size}" width="144" height="144" role="img" aria-label="QR verification"><rect x="-4" y="-4" width="${size}" height="${size}" fill="#ffffff"/><path d="${path}" fill="#1c2420"/></svg>`;
+}
+
+/** Attempts QR SVG generation without throwing on capacity overflow. */
+export function tryBuildCasePacketQrSvg(qrFragment: string): { svg: string; error?: string } {
+  try {
+    return { svg: buildCasePacketQrSvg(qrFragment) };
+  } catch (err) {
+    return {
+      svg: "",
+      error: err instanceof Error ? err.message : "QR payload exceeds maximum capacity.",
+    };
+  }
 }
 
 /**
@@ -241,11 +304,12 @@ ${packet.documents
   .join("\n")}
 </ul>`;
 
-  const qrHtml = packet.qrFragment
+  const qrResult = packet.qrFragment ? tryBuildCasePacketQrSvg(packet.qrFragment) : null;
+  const qrHtml = packet.qrFragment && qrResult?.svg
     ? `<section class="packet-qr">
   <h3>${escapeHtml(t("packet.qr_heading"))}</h3>
   <p class="muted">${escapeHtml(t("packet.qr_privacy_note"))}</p>
-  ${buildCasePacketQrSvg(packet.qrFragment)}
+  ${qrResult.svg}
   <p class="packet-fragment"><code>${escapeHtml(packet.qrFragment)}</code></p>
 </section>`
     : "";
