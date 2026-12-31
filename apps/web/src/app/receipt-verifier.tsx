@@ -11,6 +11,7 @@ import {
   parseEligibilityReceipt,
   decodeReceiptFragment,
 } from "../../../../packages/packet/eligibility_receipt.mjs";
+import { decodeCasePacketFragment, type CasePacketQrPayload } from "../lib/case-packet";
 import {
   detectQrScanSupport, getBarcodeDetectorConstructor, type QrScanSupport,
 } from "../lib/receipt-capabilities";
@@ -45,6 +46,7 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
   const [receiptJson, setReceiptJson] = useState("");
   const [trustedKey, setTrustedKey] = useState("");
   const [verificationKey, setVerificationKey] = useState("");
+  const [packetPayload, setPacketPayload] = useState<CasePacketQrPayload | null>(null);
   const [scanMessageKey, setScanMessageKey] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   // null until detected on the client, so the static export never enables scan controls it cannot run.
@@ -135,6 +137,18 @@ export function ReceiptVerifier({ onFragmentLoaded }: { onFragmentLoaded?: () =>
 
   async function applyScannedOrFragmentValue(rawValue: string) {
     const trimmed = rawValue.trim();
+    const hashIdx = trimmed.indexOf("#receipt=");
+    const fragment = hashIdx >= 0 ? trimmed.slice(hashIdx) : trimmed.startsWith("receipt=") ? `#${trimmed}` : "";
+    if (fragment) {
+      const packet = decodeCasePacketFragment(fragment);
+      if (packet) {
+        setPacketPayload(packet);
+        setReceiptJson(JSON.stringify(packet, null, 2));
+        setVerificationKey("");
+        return;
+      }
+    }
+    setPacketPayload(null);
     let normalizedJson = trimmed;
     if (trimmed.includes("#receipt=") || trimmed.startsWith("receipt=")) {
       const decoded = decodeReceiptFragment(trimmed);
