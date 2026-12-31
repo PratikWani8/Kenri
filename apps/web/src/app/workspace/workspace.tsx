@@ -24,6 +24,7 @@ import {
 import { useI18n } from "../locale-provider";
 import { Icon } from "../ui-icon";
 import { WorkspaceAccount } from "./workspace-account";
+import { RulepackDiffPanel } from "./rulepack-diff-panel";
 import { WorkspaceTools } from "./workspace-tools";
 
 interface Event { id: number; action: string; note: string; happened_at: string }
@@ -1063,6 +1064,12 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
                     <summary>Attached rulepack_spec</summary>
                     <pre className="workspace-evidence">{JSON.stringify(item.rulepack_spec, null, 2)}</pre>
                   </details>
+                )}
+                {(linkedLive?.rulepack_spec || item.rulepack_spec) && (
+                  <RulepackDiffPanel
+                    activeRulepack={(linkedLive?.rulepack_spec as Record<string, unknown> | null) ?? null}
+                    draftRulepack={(item.rulepack_spec as Record<string, unknown> | null) ?? null}
+                  />
                 )}
               </>
             ) : <p>Select a listing to see its source, review history and next actions.</p>}
