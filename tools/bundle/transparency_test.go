@@ -89,9 +89,11 @@ func TestSTHRollbackAndFederatedMirrors(t *testing.T) {
 		t.Fatal("expected unknown key rejection")
 	}
 
-	// Tampered signature rejected.
+	// Tampered signature rejected (flip first byte deterministically).
 	badSig := sth2
-	badSig.SignatureHex = "00" + badSig.SignatureHex[2:]
+	sigBytes, _ := hex.DecodeString(badSig.SignatureHex)
+	sigBytes[0] ^= 0xff
+	badSig.SignatureHex = hex.EncodeToString(sigBytes)
 	if err := VerifySTH(badSig, trusted); err == nil {
 		t.Fatal("expected invalid signature rejection")
 	}
