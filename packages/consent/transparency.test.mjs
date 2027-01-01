@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { webcrypto } from "node:crypto";
 import {
+  buildConsistencyProof,
   canonicalSTHPayload,
   checkAndAdvanceLogState,
   merkleRoot,
@@ -42,6 +43,7 @@ test("verifySTH, rollback protection, consistency proofs, and split-view detecti
   const r1 = await merkleRoot(["a", "b"]);
   const r2 = await merkleRoot(["a", "b", "c"]);
   const rAlt = await merkleRoot(["a", "x"]);
+  const consistency2to3 = await buildConsistencyProof(["a", "b", "c"], 2);
 
   const sth2 = { log_id: "log1", tree_size: 2, root_hash: r1, timestamp: "2027-01-01T00:00:00Z", key_id: "k1" };
   sth2.signature_hex = await signP256(keyPair.privateKey, sth2);
@@ -55,15 +57,23 @@ test("verifySTH, rollback protection, consistency proofs, and split-view detecti
   const flippedFirstByte = (parseInt(sth2.signature_hex.slice(0, 2), 16) ^ 0xff).toString(16).padStart(2, "0");
   await assert.rejects(() => verifySTH({ ...sth2, signature_hex: flippedFirstByte + sth2.signature_hex.slice(2) }, trusted), /invalid/i);
 
-  assert.equal(verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: r1, hashes: [] }), true);
-  assert.throws(() => verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: rAlt, hashes: [] }), /conflicting/i);
-  assert.throws(() => verifyConsistencyProof({ first_size: 2, second_size: 3, first_root: r1, second_root: r2, hashes: [] }), /truncated/i);
+  assert.equal(await verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: r1, hashes: [] }), true);
+  await assert.rejects(() => verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: rAlt, hashes: [] }), /conflicting/i);
+  await assert.rejects(() => verifyConsistencyProof({ first_size: 2, second_size: 3, first_root: r1, second_root: r2, hashes: [] }), /truncated/i);
+  assert.equal(await verifyConsistencyProof(consistency2to3), true);
+  // Arbitrary valid-hex hash must be rejected mathematically.
+  await assert.rejects(() => verifyConsistencyProof({ ...consistency2to3, hashes: ["0".repeat(64)] }), /mismatch/i);
 
   const state = { entries: {} };
   await assert.rejects(() => verifyFederatedMirrors([sth2, sth2Alt], trusted, state), /split-view/i);
   assert.deepEqual(state.entries, {});
 
-  assert.equal(await verifyFederatedMirrors([sth2, sth3], trusted, state), true);
+  // Missing consistency proof across different tree sizes must fail closed.
+  await assert.rejects(() => verifyFederatedMirrors([sth2, sth3], trusted, state), /missing consistency proof/i);
+  assert.deepEqual(state.entries, {});
+
+  // Valid consistency proof allows advancing state.
+  assert.equal(await verifyFederatedMirrors([sth2, sth3], trusted, state, [consistency2to3]), true);
   assert.throws(() => checkAndAdvanceLogState(state, sth2), /rollback/i);
   assert.equal(checkAndAdvanceLogState(state, sth3).entries.log1.tree_size, 3);
 });
