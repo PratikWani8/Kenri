@@ -905,3 +905,71 @@ func TestWriteWebRulepackLegacyReviewDueFallback(t *testing.T) {
 		t.Fatalf("got review_due %q, want %q", got.ReviewDue, "2027-04-01")
 	}
 }
+
+func TestBuildSignedManifestRejectsEmptyTarget(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, _ := writePKCS8Key(t, dir)
+	chdir(t, dir)
+
+	_, err := buildSignedManifest(signOptions{KeySource: keyPath, KID: "test-kid", Target: "."})
+	if err == nil || !strings.Contains(err.Error(), "no rulepacks found") {
+		t.Fatalf("expected an empty target to be rejected, got %v", err)
+	}
+}
+
+func TestResolveContainedPropagatesSymlinkErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("loop.yaml", filepath.Join(dir, "loop.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got, err := resolveContained(dir, "loop.yaml"); err == nil {
+		t.Fatalf("expected a symlink loop to be rejected, got path %q", got)
+	}
+
+	// A path that does not exist yet still resolves lexically.
+	got, err := resolveContained(dir, "missing.yaml")
+	if err != nil {
+		t.Fatalf("missing file: %v", err)
+	}
+	if want := filepath.Join(dir, "missing.yaml"); got != want {
+		t.Fatalf("missing file resolved to %q, want %q", got, want)
+	}
+}
+
+func TestVerifyBundleChecksEmbeddedPublicKey(t *testing.T) {
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDER, err := x509.MarshalPKIXPublicKey(&other.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: otherDER}))
+	badDER := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("not a key")}))
+
+	for _, tc := range []struct {
+		name, embedded, wantErr string
+	}{
+		{"another key", otherPEM, "does not match the verification key"},
+		{"not PEM", "not a key", "not valid PEM"},
+		{"not a public key", badDER, "parse manifest public_key_pem"},
+		{"absent", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest, pub, m, resign := writeBundle(t)
+			m.PublicKey = tc.embedded
+			resign(&m)
+			err := verifyBundle(manifest, pub)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected the bundle to verify, got %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

@@ -665,3 +665,44 @@ test('KenriClient rethrows non-SyntaxError body read failures instead of invalid
     (err) => err instanceof TypeError && err.message === 'stream read failed',
   );
 });
+
+test('GET requests send no Content-Type, so browsers skip the CORS preflight (#525)', async () => {
+  const { calls, client } = recordingClient();
+  await client.listSchemes({ jurisdiction: 'IN' });
+  await client.getSchemeVersions('in.synthetic-scheme');
+  await client._request('/v1/schemes', { headers: { 'X-Request-Id': 'synthetic-trace' } });
+  assert.deepEqual(calls[0].opts.headers, {});
+  assert.deepEqual(calls[1].opts.headers, {});
+  assert.deepEqual(calls[2].opts.headers, { 'X-Request-Id': 'synthetic-trace' });
+  assert.equal('headers' in calls[2].opts && 'Content-Type' in calls[2].opts.headers, false);
+
+  // Requests with a body still declare JSON.
+  await client.evaluate({ id: 's1' }, {}, '2026-12-20');
+  await client.screen([{ id: 's1' }], {}, '2026-12-20');
+  await client.generatePacket('s1', '1', {}, '2026-12-20', true);
+  for (const call of calls.slice(3)) {
+    assert.equal(call.opts.headers['Content-Type'], 'application/json');
+  }
+});
+
+test('KenriClient.screen sends jurisdiction only when set, like KenriLocalClient (#525)', async () => {
+  const { calls, client } = recordingClient();
+  await client.screen([], { a: 1 }, '2026-12-20', { jurisdiction: 'UK' });
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { rulepacks: [], inputs: { a: 1 }, as_of: '2026-12-20', jurisdiction: 'UK' });
+  assert.equal('jurisdiction' in calls[0].opts, false);
+
+  await client.screen([], { a: 1 }, '2026-12-20', { jurisdiction: '' });
+  await client.screen([], { a: 1 }, '2026-12-20');
+  assert.equal('jurisdiction' in JSON.parse(calls[1].opts.body), false);
+  assert.equal('jurisdiction' in JSON.parse(calls[2].opts.body), false);
+});
+
+test('Decision list fields are typed as arrays, matching the Go engine (#525)', async () => {
+  const fs = await import('node:fs');
+  const dts = fs.readFileSync(new URL('./index.d.mts', import.meta.url), 'utf8');
+  assert.match(dts, /missing_inputs: string\[\];/);
+  assert.match(dts, /criteria: JsonObject\[\];/);
+  assert.match(dts, /verify: JsonObject\[\];/);
+  assert.doesNotMatch(dts, /(missing_inputs|criteria|verify): [^;]*\| null/);
+  assert.match(dts, /screen\(rulepacks: JsonObject\[\], inputs: Inputs, asOf: string, options\?: ScreenRequestOptions\)/);
+});

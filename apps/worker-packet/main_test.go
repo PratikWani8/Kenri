@@ -161,7 +161,7 @@ func TestHealthReadyMetricsEndpoints(t *testing.T) {
 }
 
 func TestMetricsAuthDisabledAndDedicatedServer(t *testing.T) {
-	const metricsSecret = "worker-metrics-secret"
+	const metricsSecret = "worker-metrics-secret-for-tests-0123"
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "sample.json"), `{"scheme_id":"s1","version":"1.0.0","fields":{}}`)
 	idx, err := BuildTemplateIndex(root)
@@ -287,6 +287,7 @@ func TestMetricsAuthDisabledAndDedicatedServer(t *testing.T) {
 			{"  " + metricsSecret + " ", metricsSecret, false},
 			{"   ", "", true},
 			{"\n\t", "", true},
+			{"too-short", "", true},
 		} {
 			got, err := parseMetricsAuthToken(tc.raw)
 			if (err != nil) != tc.wantErr || got != tc.want {

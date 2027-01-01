@@ -633,3 +633,18 @@ test('a bad passphrase slot is rejected before the key derivation', async () => 
     /Invalid vault key slot/,
   );
 });
+
+test('a Luhn-valid SIN that is also a plausible SSN is reported as CA_SIN (#524)', () => {
+  // Synthetic values: 130-692-544 and 123-456-782 pass Luhn and fall in SSA-issuable ranges.
+  assert.equal(looksLikeNationalId('130 692 544'), 'CA_SIN');
+  assert.equal(looksLikeNationalId('130-692-544'), 'CA_SIN');
+  assert.equal(looksLikeNationalId('123456782'), 'CA_SIN');
+  // Fails Luhn, so it can only be an SSN.
+  assert.equal(looksLikeNationalId('123-45-6789'), 'US_SSN');
+  assert.equal(looksLikeNationalId('130692545'), 'US_SSN');
+  // First digit 8 is never an individual SIN, so the SSN check still applies.
+  assert.equal(looksLikeNationalId('800123457'), 'US_SSN');
+  // Neither rule matches.
+  assert.equal(looksLikeNationalId('000123456'), null);
+  assert.equal(looksLikeNationalId('123450000'), null);
+});

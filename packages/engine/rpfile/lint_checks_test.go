@@ -184,10 +184,34 @@ func TestLintParameterIntervalOverlaps(t *testing.T) {
 	}
 }
 
+func TestLintParameterIntervalOrderingRequiresValidDates(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from string
+		to   string
+		want string
+	}{
+		{name: "invalid from", from: "2026-02-30", to: "2026-01-01", want: `from "2026-02-30"`},
+		{name: "invalid to", from: "2026-03-01", to: "2026-02-30", want: `to "2026-02-30"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := lintFixture()
+			doc.Rulepack.Parameters[0].Values[0] = engine.ParameterValue{From: tc.from, To: tc.to}
+			errs := Lint(doc)
+			if !hasErr(errs, tc.want+" is not a valid ISO calendar date") {
+				t.Fatalf("expected invalid date error, got %v", errs)
+			}
+			if hasErr(errs, "precedes from") {
+				t.Fatalf("invalid dates must not produce an ordering error, got %v", errs)
+			}
+		})
+	}
+}
+
 func TestLintOverlapReportedPerParameterOnly(t *testing.T) {
 	doc := lintFixture()
 	doc.Rulepack.Parameters = append(doc.Rulepack.Parameters, engine.ParameterSpec{
-		ID: "other", Values: []engine.ParameterValue{{From: "2026-02-01", To: "2026-03-01"}}, Source: "notif",
+		ID: "other", Values: []engine.ParameterValue{{From: "2026-02-01", To: "2026-03-01"}}, Source: "notif", Clause: "2",
 	})
 	doc.Rulepack.Criteria[0].When = "income > income_cap or other > 0"
 	if errs := Lint(doc); len(errs) != 0 {
@@ -233,6 +257,71 @@ func TestLintSourceReferences(t *testing.T) {
 			t.Fatalf("got %v", errs)
 		}
 	})
+}
+
+func TestLintNonDraftParameterCitations(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		clause string
+	}{
+		{name: "missing source", source: "", clause: "1"},
+		{name: "missing clause", source: "notif", clause: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := lintFixture()
+			doc.Rulepack.Parameters[0].Source = tc.source
+			doc.Rulepack.Parameters[0].Clause = tc.clause
+			errs := Lint(doc)
+			if !hasErr(errs, `non-draft parameter "income_cap" missing source/clause`) {
+				t.Fatalf("expected missing parameter citation error, got %v", errs)
+			}
+		})
+	}
+
+	t.Run("draft may omit citations", func(t *testing.T) {
+		doc := lintFixture()
+		doc.Rulepack.Status = "draft"
+		doc.Rulepack.Parameters[0].Source = ""
+		doc.Rulepack.Parameters[0].Clause = ""
+		if errs := Lint(doc); len(errs) != 0 {
+			t.Fatalf("draft parameters may omit citations, got %v", errs)
+		}
+	})
+}
+
+func TestLintRejectsCrossNamespaceIDCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		namespace string
+		id        string
+	}{
+		{name: "input and parameter", namespace: "parameter", id: "income"},
+		{name: "input and derived", namespace: "derived", id: "income"},
+		{name: "parameter and derived", namespace: "derived", id: "income_cap"},
+		{name: "reserved and input", namespace: "input", id: "as_of"},
+		{name: "reserved and parameter", namespace: "parameter", id: "as_of"},
+		{name: "reserved and derived", namespace: "derived", id: "as_of"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := lintFixture()
+			switch tc.namespace {
+			case "input":
+				doc.Rulepack.Inputs = append(doc.Rulepack.Inputs, engine.InputSpec{ID: tc.id, Type: "int"})
+			case "parameter":
+				doc.Rulepack.Parameters = append(doc.Rulepack.Parameters, engine.ParameterSpec{
+					ID: tc.id, Type: "int", Values: []engine.ParameterValue{{From: "2026-01-01", Value: int64(1)}},
+					Source: "notif", Clause: "1",
+				})
+			case "derived":
+				doc.Rulepack.Derived = append(doc.Rulepack.Derived, engine.DerivedSpec{ID: tc.id, Expr: "1"})
+			}
+			errs := Lint(doc)
+			if !hasErr(errs, `id "`+tc.id+`" collides across`) {
+				t.Fatalf("expected cross-namespace collision for %q, got %v", tc.id, errs)
+			}
+		})
+	}
 }
 
 func TestLintInputAndParameterTypes(t *testing.T) {

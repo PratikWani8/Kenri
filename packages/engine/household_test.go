@@ -67,25 +67,44 @@ func TestCountTypedSlices(t *testing.T) {
 	}
 
 	tests := []struct {
-		name  string
-		items any
+		name        string
+		items       any
+		includeItem bool
+		wantOutcome Outcome
 	}{
-		{name: "strings", items: []string{"a", "b"}},
-		{name: "ints", items: []int{1, 2}},
-		{name: "bools", items: []bool{true, false}},
-		{name: "floats", items: []float64{1.5, 2.5}},
+		{name: "strings", items: []string{"a", "b"}, includeItem: true, wantOutcome: OutcomeEligible},
+		{name: "ints", items: []int{1, 2}, includeItem: true, wantOutcome: OutcomeEligible},
+		{name: "bools", items: []bool{true, false}, includeItem: true, wantOutcome: OutcomeEligible},
+		{name: "floats", items: []float64{1.5, 2.5}, includeItem: true, wantOutcome: OutcomeEligible},
+		{name: "array", items: [2]int{1, 2}, includeItem: true, wantOutcome: OutcomeEligible},
+		{name: "empty-array", items: [0]int{}, includeItem: true, wantOutcome: OutcomeIneligible},
+		{name: "missing-input", wantOutcome: OutcomeNeedsInfo},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dec, err := Evaluate(rp, Inputs{"items": tt.items}, "2026-06-01", Options{})
+			inputs := Inputs{}
+			if tt.includeItem {
+				inputs["items"] = tt.items
+			}
+			dec, err := Evaluate(rp, inputs, "2026-06-01", Options{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if dec.Outcome != OutcomeEligible {
-				t.Fatalf("expected eligible, got %s", dec.Outcome)
+			if dec.Outcome != tt.wantOutcome {
+				t.Fatalf("expected %s, got %s", tt.wantOutcome, dec.Outcome)
+			}
+			if tt.name == "missing-input" && (len(dec.MissingInputs) != 1 || dec.MissingInputs[0] != "items") {
+				t.Fatalf("expected missing input [items], got %v", dec.MissingInputs)
 			}
 		})
+	}
+}
+
+func TestCountRejectsNonList(t *testing.T) {
+	_, err := evalExprForTest(t, "count(value)", map[string]any{"value": 1})
+	if err == nil || !strings.Contains(err.Error(), "count expects a list") {
+		t.Fatalf("expected list validation error, got %v", err)
 	}
 }
 

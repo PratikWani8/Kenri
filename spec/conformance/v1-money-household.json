@@ -179,6 +179,39 @@
       ],
       "expected_rulepack_digest": "aefc021d2b8b0c2a5eb815ecff4507b4bd77d3f5a47b567ccaa002bfe33d83af",
       "expected_decision_digest": "80f3e3cbac3d8e0f1a4b4461fa1c3ae5bc59788ec04c2ed07ad94ae210be1241"
+    },
+    {
+      "name": "empty_members_list",
+      "scheme_id": "in.example.money-household",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "household_income": {
+          "amount": 200000,
+          "currency": "INR"
+        },
+        "members": []
+      },
+      "expected_outcome": "ineligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "aefc021d2b8b0c2a5eb815ecff4507b4bd77d3f5a47b567ccaa002bfe33d83af",
+      "expected_decision_digest": "a0b3296bdd8c11a5e8adfa7f8ac681275cf928adca54c3bd248715a7c3968894"
+    },
+    {
+      "name": "missing_members_list",
+      "scheme_id": "in.example.money-household",
+      "as_of": "2026-06-01",
+      "inputs": {
+        "household_income": {
+          "amount": 200000,
+          "currency": "INR"
+        }
+      },
+      "expected_outcome": "needs_info",
+      "expected_missing_inputs": [
+        "members"
+      ],
+      "expected_rulepack_digest": "aefc021d2b8b0c2a5eb815ecff4507b4bd77d3f5a47b567ccaa002bfe33d83af",
+      "expected_decision_digest": "72e36780db755b814a12acab531bdac7c3e3842d2227af66bcaeac50cd648b91"
     }
   ]
 }

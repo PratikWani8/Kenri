@@ -43,8 +43,11 @@ Signed regional bundle import (air-gapped field-worker mode) verifies bundles ag
 
 ```yaml
 NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM: ${{ vars.BUNDLE_PUBLIC_KEY_PEM }}
+NEXT_PUBLIC_BUNDLE_PUBLISHER_KEYS: ${{ vars.BUNDLE_PUBLISHER_KEYS }}  # optional, for key rotation
 NEXT_PUBLIC_KENRI_WASM_SHA256: ${{ vars.KENRI_WASM_SHA256 }}
 ```
+
+To rotate publisher keys without a gap, set `NEXT_PUBLIC_BUNDLE_PUBLISHER_KEYS` instead: a JSON array such as `[{"kid":"publisher-2027","publicKeyPem":"-----BEGIN PUBLIC KEY-----\n..."},{"kid":"publisher-2026","publicKeyPem":"...","retiresAt":"2027-03-01T00:00:00Z"}]`. It takes precedence over the single PEM, the bundle's signed `kid` selects the key, and a malformed value fails verification instead of disabling it. Bundles signed with `-expires` are rejected after their signed `expires_at`. See [ADR-0008](../../docs/adr/0008-signed-bundle-distribution.md).
 
 The PEM public key is not secret. `KENRI_WASM_SHA256` is the hex SHA-256 of the shipped `kenri.wasm`; it lets an imported bundle WASM payload be trusted only when it matches that digest. Safe fallback when the key is unset: bundle import is disabled in the panel with maintainer guidance, and unverified bundles are never cached. The rest of the catalog and checker keep working.
 

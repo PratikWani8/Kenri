@@ -130,7 +130,7 @@ func TestMiddlewareAttributesRateLimitedRequestToMatchedRoute(t *testing.T) {
 }
 
 func TestMetricsAuthDisabledAndDedicatedServer(t *testing.T) {
-	const secret = "metrics-secret-token"
+	const secret = "metrics-secret-token-for-tests-0123"
 
 	t.Run("auth token rejects missing/invalid and allows matching bearer", func(t *testing.T) {
 		metrics := &Metrics{}
@@ -328,6 +328,7 @@ func TestMetricsAuthDisabledAndDedicatedServer(t *testing.T) {
 			{"  " + secret + " ", secret, false},
 			{"   ", "", true},
 			{"\n\t", "", true},
+			{"too-short", "", true},
 		} {
 			got, err := parseMetricsAuthToken(tc.raw)
 			if (err != nil) != tc.wantErr || got != tc.want {

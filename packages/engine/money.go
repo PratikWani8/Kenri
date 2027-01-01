@@ -69,7 +69,28 @@ func CompareMoney(a, b Money) (int, error) {
 }
 
 // MaxDecimalScale bounds authored decimal literals so scaled values stay in int64.
+// It also bounds every Decimal the exported arithmetic accepts: scales outside
+// [0, MaxDecimalScale] are rejected before any big.Int work, because a huge
+// Scale would make pow10 allocate without limit and a negative one would be
+// silently treated as 10^0.
 const MaxDecimalScale = 9
+
+// ErrDecimalScale reports a Decimal whose Scale is outside [0, MaxDecimalScale].
+var ErrDecimalScale = fmt.Errorf("decimal scale out of range [0, %d]", MaxDecimalScale)
+
+// validScale reports whether d.Scale is within [0, MaxDecimalScale].
+func (d Decimal) validScale() bool {
+	return d.Scale >= 0 && d.Scale <= MaxDecimalScale
+}
+
+func checkDecimalScale(ds ...Decimal) error {
+	for _, d := range ds {
+		if !d.validScale() {
+			return fmt.Errorf("%w: got %d", ErrDecimalScale, d.Scale)
+		}
+	}
+	return nil
+}
 
 // ParseDecimal parses a fixed-point literal such as "12", "12.5" or ".5"
 // into a Decimal. It never goes through float64, so 0.1 stays exact.
@@ -130,8 +151,13 @@ func (d Decimal) Neg() (Decimal, error) {
 }
 
 // String renders the exact fixed-point value, e.g. Decimal{15, 1} -> "1.5".
+// A Decimal with an out-of-range Scale renders as a short marker instead of
+// padding Scale zeros.
 func (d Decimal) String() string {
 	d = d.Normalize()
+	if !d.validScale() {
+		return fmt.Sprintf("invalid-decimal(scaled=%d,scale=%d)", d.Scaled, d.Scale)
+	}
 	if d.Scale == 0 {
 		return strconv.FormatInt(d.Scaled, 10)
 	}
@@ -228,6 +254,11 @@ func parseSignedDecimal(s string) (Decimal, error) {
 func toDecimal(v any) (Decimal, bool) {
 	switch n := v.(type) {
 	case Decimal:
+		// A Decimal built outside the parsers (e.g. a Go caller's Inputs) must
+		// still respect the scale bound before it reaches comparisons.
+		if !n.validScale() {
+			return Decimal{}, false
+		}
 		return n.Normalize(), true
 	case int:
 		return decimalFromInt(int64(n)), true
@@ -280,25 +311,71 @@ func decimalFromBig(scaled *big.Int, scale int) (Decimal, error) {
 	return Decimal{Scaled: scaled.Int64(), Scale: scale}, nil
 }
 
-// CompareDecimal returns -1, 0 or 1 comparing exact fixed-point values.
-func CompareDecimal(a, b Decimal) int {
+// CompareDecimalChecked returns -1, 0 or 1 comparing exact fixed-point
+// values, or an error wrapping ErrDecimalScale if either Scale is out of range.
+func CompareDecimalChecked(a, b Decimal) (int, error) {
+	if err := checkDecimalScale(a, b); err != nil {
+		return 0, err
+	}
 	scale := max(a.Scale, b.Scale)
-	return a.scaledAt(scale).Cmp(b.scaledAt(scale))
+	return a.scaledAt(scale).Cmp(b.scaledAt(scale)), nil
+}
+
+// CompareDecimal returns -1, 0 or 1 comparing exact fixed-point values. It
+// keeps its error-free signature for sort comparators, so both operands must
+// have a Scale in [0, MaxDecimalScale] (as every parsed value does). For an
+// out-of-range operand it does no big.Int work: it returns a deterministic
+// but not numerically meaningful order (valid before invalid, then by Scale
+// and Scaled). Use CompareDecimalChecked to detect that case.
+func CompareDecimal(a, b Decimal) int {
+	if cmp, err := CompareDecimalChecked(a, b); err == nil {
+		return cmp
+	}
+	av, bv := a.validScale(), b.validScale()
+	switch {
+	case av != bv:
+		if av {
+			return -1
+		}
+		return 1
+	case a.Scale != b.Scale:
+		if a.Scale < b.Scale {
+			return -1
+		}
+		return 1
+	case a.Scaled < b.Scaled:
+		return -1
+	case a.Scaled > b.Scaled:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // AddDecimal / SubDecimal / MulDecimal are exact; results that would
 // overflow the int64 scaled representation return an error instead of wrapping.
+// Operands with a Scale outside [0, MaxDecimalScale] return an error wrapping
+// ErrDecimalScale before any big.Int work.
 func AddDecimal(a, b Decimal) (Decimal, error) {
+	if err := checkDecimalScale(a, b); err != nil {
+		return Decimal{}, err
+	}
 	scale := max(a.Scale, b.Scale)
 	return decimalFromBig(new(big.Int).Add(a.scaledAt(scale), b.scaledAt(scale)), scale)
 }
 
 func SubDecimal(a, b Decimal) (Decimal, error) {
+	if err := checkDecimalScale(a, b); err != nil {
+		return Decimal{}, err
+	}
 	scale := max(a.Scale, b.Scale)
 	return decimalFromBig(new(big.Int).Sub(a.scaledAt(scale), b.scaledAt(scale)), scale)
 }
 
 func MulDecimal(a, b Decimal) (Decimal, error) {
+	if err := checkDecimalScale(a, b); err != nil {
+		return Decimal{}, err
+	}
 	prod := new(big.Int).Mul(big.NewInt(a.Scaled), big.NewInt(b.Scaled))
 	return decimalFromBig(prod, a.Scale+b.Scale)
 }
@@ -307,6 +384,9 @@ func MulDecimal(a, b Decimal) (Decimal, error) {
 // MaxDecimalScale fractional digits; otherwise it rounds half-to-even
 // at MaxDecimalScale digits rather than using float64.
 func DivDecimal(a, b Decimal) (Decimal, error) {
+	if err := checkDecimalScale(a, b); err != nil {
+		return Decimal{}, err
+	}
 	if b.Scaled == 0 {
 		return Decimal{}, fmt.Errorf("division by zero")
 	}

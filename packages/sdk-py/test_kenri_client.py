@@ -51,6 +51,17 @@ class KenriClientErrorTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 502)
         self.assertEqual(caught.exception.code, "unknown_error")
 
+    def test_a_json_error_body_that_is_not_an_object_is_still_an_api_error(self):
+        # Valid JSON that is not an object used to raise AttributeError on .get().
+        for body in (b"[]", b"null", b"42", b'"oops"', b'{"error": []}', b'{"error": "text"}', b'{"error": null}'):
+            with self.subTest(body=body):
+                client = KenriClient(self._serve(500, body))
+                with self.assertRaises(KenriApiError) as caught:
+                    client.list_schemes()
+                self.assertEqual(caught.exception.status, 500)
+                self.assertEqual(caught.exception.code, "unknown_error")
+                self.assertIsNone(caught.exception.details)
+
 
 class KenriClientQueryTests(unittest.TestCase):
     def test_zero_valued_params_are_preserved(self):
@@ -101,6 +112,22 @@ class KenriClientQueryTests(unittest.TestCase):
 
         client.screen([{"id": "s1"}], {}, "2026-12-20", include_hints=False)
         self.assertEqual(captured[-1][2], {"rulepacks": [{"id": "s1"}], "inputs": {}, "as_of": "2026-12-20", "include_hints": False})
+
+        client.screen([{"id": "s1"}], {}, "2026-12-20", jurisdiction="IN")
+        self.assertEqual(captured[-1][2], {"rulepacks": [{"id": "s1"}], "inputs": {}, "as_of": "2026-12-20", "jurisdiction": "IN"})
+
+        # An empty jurisdiction is not sent, same as before.
+        client.screen([{"id": "s1"}], {}, "2026-12-20", jurisdiction="")
+        self.assertNotIn("jurisdiction", captured[-1][2])
+
+    def test_async_screen_forwards_jurisdiction(self):
+        import asyncio
+
+        client = AsyncClient("http://localhost")
+        seen: dict = {}
+        client._sync.screen = lambda *args, **kwargs: seen.update(kwargs) or {"data": []}  # type: ignore[method-assign]
+        asyncio.run(client.screen([], {}, "2026-12-20", jurisdiction="UK"))
+        self.assertEqual(seen["jurisdiction"], "UK")
 
     def test_invalid_utf8_200_raises_api_error(self):
         handler = type("Handler", (_Handler,), {"body": b'{"data":{"scheme_id":"caf\xff"}}', "status": 200, "content_type": "application/json"})

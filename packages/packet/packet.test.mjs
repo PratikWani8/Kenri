@@ -445,3 +445,30 @@ test('decodeReceiptFragment enforces 16384-byte UTF-8 cap (#426)', async () => {
   assert.ok(multiByteOver.length <= 16384 && Buffer.byteLength(multiByteOver, 'utf8') > 16384);
   assert.throws(() => decodeReceiptFragment(multiByteOver), /too large/);
 });
+
+test('mapProfileToForm reads only own profile fields, never inherited ones (#524)', () => {
+  const tpl = {
+    scheme_id: 'synthetic.scheme',
+    fields: {
+      applicant_name: { from: 'name', required: true },
+      ctor: { from: 'constructor', required: true },
+      text: { from: 'toString', required: false },
+      proto: { from: '__proto__', required: true },
+      owner: { from: 'hasOwnProperty', required: false },
+    },
+  };
+  const out = mapProfileToForm(tpl, { name: 'Synthetic Person' }, { decision_digest: 'synthetic' });
+  assert.deepEqual(out.fields, { applicant_name: 'Synthetic Person' });
+  assert.deepEqual(out.missing, ['constructor', '__proto__']);
+
+  // An own field named like a prototype member is still mapped.
+  const own = mapProfileToForm(tpl, { name: 'Synthetic Person', constructor: 'own value' });
+  assert.equal(own.fields.ctor, 'own value');
+  assert.deepEqual(own.missing, ['__proto__']);
+
+  // Null-prototype profiles work, and a missing profile reports every required field.
+  const bare = Object.assign(Object.create(null), { name: 'Synthetic Person' });
+  assert.deepEqual(mapProfileToForm(tpl, bare).fields, { applicant_name: 'Synthetic Person' });
+  assert.deepEqual(mapProfileToForm(tpl, null).missing, ['name', 'constructor', '__proto__']);
+  assert.deepEqual(mapProfileToForm(tpl, undefined).fields, {});
+});

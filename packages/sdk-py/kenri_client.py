@@ -35,9 +35,9 @@ class Decision(TypedDict, total=False):
     status: str
     as_of: str
     outcome: str
-    missing_inputs: list[str] | None
-    criteria: list[dict[str, Any]] | None
-    verify: list[dict[str, Any]] | None
+    missing_inputs: list[str]
+    criteria: list[dict[str, Any]]
+    verify: list[dict[str, Any]]
     hints: list[dict[str, Any]]
     assurance: str
     rulepack_digest: str
@@ -160,10 +160,13 @@ class KenriClient:
                 # A proxy or gateway can answer with plain text or HTML, so a body that
                 # is not the API's JSON error still becomes a KenriApiError: the caller
                 # gets the status and code instead of a JSONDecodeError.
+                # The body may also be valid JSON that is not an object ([], null, 42,
+                # "text"), so only read "error" from a dict.
                 try:
-                    err = json.loads(raw).get("error", {}) if raw else {}
+                    parsed = json.loads(raw) if raw else None
                 except ValueError:
-                    err = {}
+                    parsed = None
+                err = parsed.get("error") if isinstance(parsed, dict) else None
                 if not isinstance(err, dict):
                     err = {}
                 raise KenriApiError(
@@ -223,10 +226,13 @@ class KenriClient:
         *,
         include_hints: bool | None = None,
         provenances: dict[str, str] | None = None,
+        jurisdiction: str = "",
     ) -> ScreenResponse:
         if provenances is not None:
             raise ValueError("provenances is not supported without a server-verified trust source")
         payload: dict[str, Any] = {"rulepacks": rulepacks, "inputs": inputs, "as_of": as_of}
+        if jurisdiction:
+            payload["jurisdiction"] = jurisdiction
         if include_hints is not None:
             payload["include_hints"] = include_hints
         return self._request("/v1/screen", method="POST", payload=payload)
@@ -336,6 +342,7 @@ class AsyncClient:
         *,
         include_hints: bool | None = None,
         provenances: dict[str, str] | None = None,
+        jurisdiction: str = "",
     ) -> ScreenResponse:
         self._ensure_open()
         return await asyncio.to_thread(
@@ -345,6 +352,7 @@ class AsyncClient:
             as_of,
             include_hints=include_hints,
             provenances=provenances,
+            jurisdiction=jurisdiction,
         )
 
     async def generate_packet(

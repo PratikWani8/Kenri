@@ -12,6 +12,8 @@ import {
   isValidDate,
   normalizeDateInput,
   parseMoneyToMinorUnits,
+  parseWholeNumber,
+  countAnswered,
 } from "../../../packages/sdk-ts/widget/checker-core.mjs";
 
 function fixture() {
@@ -720,4 +722,34 @@ test("validateConfig and collectAnswers support enum, decimal, string, text, and
   const badDecimal = new FormData();
   badDecimal.set("gpa", "4.6");
   assert.throws(() => collectAnswers(config, badDecimal), /above the permitted range/i);
+});
+test("widget int answers must be plain digits, not anything Number() accepts (#525)", () => {
+  for (const bad of ["0x10", "1e3", "12.0", "Infinity", "+21", "21abc", "٢١", "9007199254740993"]) {
+    const form = new FormData();
+    form.set("age", bad);
+    assert.throws(() => collectAnswers(fixture(), form), /valid whole number/, bad);
+  }
+  for (const [raw, expected] of [["21", 21], [" 42 ", 42], ["100", 100]]) {
+    const form = new FormData();
+    form.set("age", raw);
+    assert.deepEqual({ ...collectAnswers(fixture(), form) }, { age: expected }, raw);
+  }
+  assert.equal(parseWholeNumber("-0"), 0);
+  assert.ok(Object.is(parseWholeNumber("-0"), 0));
+  assert.equal(parseWholeNumber("-7"), -7);
+  assert.ok(Number.isNaN(parseWholeNumber(7)));
+  assert.ok(Number.isNaN(parseWholeNumber("")));
+});
+
+test("widget progress ignores blank and whitespace-only answers (#525)", () => {
+  const inputs = [{ id: "age" }, { id: "enrolled" }, { id: "name" }, { id: "city" }];
+  const form = new FormData();
+  form.set("age", "21");
+  form.set("enrolled", "   ");
+  form.set("name", "");
+  assert.equal(countAnswered(inputs, form), 1);
+  form.set("city", "\t\n");
+  assert.equal(countAnswered(inputs, form), 1);
+  form.set("enrolled", "yes");
+  assert.equal(countAnswered(inputs, form), 2);
 });

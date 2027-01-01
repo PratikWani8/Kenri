@@ -262,6 +262,25 @@ export function parseMoneyToMinorUnits(value, currency) {
   return scaled === 0 ? 0 : scaled;
 }
 
+// Number() alone accepts "0x10", "1e3", "12.0" and "Infinity"; an int answer
+// must be plain optional-minus digits. Returns NaN for anything else so the
+// caller reports "valid whole number".
+export function parseWholeNumber(value) {
+  if (typeof value !== "string") return Number.NaN;
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) return Number.NaN;
+  const number = Number(trimmed);
+  return number === 0 ? 0 : number;
+}
+
+// Matches collectAnswers, which skips blank and whitespace-only values.
+export function countAnswered(inputs, formData) {
+  return inputs.filter(({ id }) => {
+    const value = formData.get(id);
+    return typeof value === "string" && value.trim() !== "";
+  }).length;
+}
+
 export function normalizeDateInput(value) {
   if (typeof value !== "string") {
     throw new Error("Please enter a valid date.");
@@ -380,7 +399,7 @@ export function collectAnswers(config, formData) {
       const number =
         input.type === "money"
           ? parseMoneyToMinorUnits(value, input.currency)
-          : Number(value);
+          : parseWholeNumber(value);
 
       if (!Number.isSafeInteger(number)) {
         throw new Error(

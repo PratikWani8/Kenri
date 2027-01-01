@@ -50,9 +50,9 @@ export interface Decision {
   status: string;
   as_of: string;
   outcome: DecisionOutcome;
-  missing_inputs: string[] | null;
-  criteria: JsonObject[] | null;
-  verify: JsonObject[] | null;
+  missing_inputs: string[];
+  criteria: JsonObject[];
+  verify: JsonObject[];
   hints?: JsonObject[];
   assurance: string;
   rulepack_digest: string;
@@ -90,6 +90,11 @@ export interface EvaluateRequestOptions extends RequestOptions {
   includeHints?: boolean;
 }
 
+export interface ScreenRequestOptions extends EvaluateRequestOptions {
+  /** Restrict screening to one jurisdiction; empty or omitted screens all of them. */
+  jurisdiction?: string;
+}
+
 export interface KenriClientOptions {
   /** Per-request timeout in milliseconds; 0 or null disables it. Default 10000. */
   timeoutMs?: number | null;
@@ -113,7 +118,7 @@ export declare class KenriClient {
   /** The API documents no response schema for this route; the body is passed through. */
   getSchemeVersions(id: string, options?: RequestOptions): Promise<JsonObject>;
   evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string, options?: EvaluateRequestOptions): Promise<EvaluateResponse>;
-  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: EvaluateRequestOptions): Promise<ScreenResponse>;
+  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: ScreenRequestOptions): Promise<ScreenResponse>;
   generatePacket(
     schemeId: string,
     version: string,

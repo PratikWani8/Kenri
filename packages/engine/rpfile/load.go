@@ -373,12 +373,39 @@ func Lint(doc *Document) []string {
 			errs = append(errs, fmt.Sprintf("source %q retrieved %q is not a valid ISO calendar date", sourceLabel(s, i), s.Retrieved))
 		}
 	}
+	seenIDs := map[string]map[string]bool{
+		"as_of": {"reserved": true},
+	}
+	reportedIDCollisions := map[string]bool{}
+	registerID := func(id, namespace string) {
+		namespaces := seenIDs[id]
+		if namespaces == nil {
+			namespaces = map[string]bool{}
+			seenIDs[id] = namespaces
+		}
+		for existing := range namespaces {
+			if existing == namespace {
+				continue
+			}
+			first, second := existing, namespace
+			if first > second {
+				first, second = second, first
+			}
+			collision := id + "\x00" + first + "\x00" + second
+			if !reportedIDCollisions[collision] {
+				errs = append(errs, fmt.Sprintf("id %q collides across %s and %s namespaces", id, first, second))
+				reportedIDCollisions[collision] = true
+			}
+		}
+		namespaces[namespace] = true
+	}
 	seenInputs := map[string]bool{}
 	for _, in := range rp.Inputs {
 		if seenInputs[in.ID] {
 			errs = append(errs, fmt.Sprintf("duplicate input id %q", in.ID))
 		}
 		seenInputs[in.ID] = true
+		registerID(in.ID, "input")
 		if !isSupportedType(in.Type) {
 			errs = append(errs, fmt.Sprintf("input %q has invalid type %q", in.ID, in.Type))
 		}
@@ -402,6 +429,7 @@ func Lint(doc *Document) []string {
 			errs = append(errs, fmt.Sprintf("duplicate parameter id %q", p.ID))
 		}
 		seenParams[p.ID] = true
+		registerID(p.ID, "parameter")
 		if p.Type != "" && !isSupportedType(p.Type) {
 			errs = append(errs, fmt.Sprintf("parameter %q has invalid type %q", p.ID, p.Type))
 		}
@@ -415,11 +443,14 @@ func Lint(doc *Document) []string {
 			if !toOK {
 				errs = append(errs, fmt.Sprintf("parameter %q value %d to %q is not a valid ISO calendar date", p.ID, i+1, pv.To))
 			}
-			if pv.To != "" && pv.From != "" && pv.To < pv.From {
+			if pv.To != "" && pv.From != "" && fromOK && toOK && pv.To < pv.From {
 				errs = append(errs, fmt.Sprintf("parameter %q value to %s precedes from %s", p.ID, pv.To, pv.From))
 			}
 		}
 		errs = append(errs, overlappingParameterValues(p)...)
+		if nonDraft && (p.Source == "" || p.Clause == "") {
+			errs = append(errs, fmt.Sprintf("non-draft parameter %q missing source/clause", p.ID))
+		}
 		if nonDraft && p.Source != "" && !sources[p.Source] {
 			errs = append(errs, fmt.Sprintf("non-draft parameter %q references unknown source %q", p.ID, p.Source))
 		}
@@ -427,6 +458,7 @@ func Lint(doc *Document) []string {
 	// Pre-populate all derived IDs so forward references between derived
 	// expressions are allowed during lint.
 	for _, d := range rp.Derived {
+		registerID(d.ID, "derived")
 		declared[d.ID] = true
 	}
 	for _, d := range rp.Derived {

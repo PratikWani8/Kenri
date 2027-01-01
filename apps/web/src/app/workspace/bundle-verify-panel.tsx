@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { verifyConfiguredBundle, type ConfiguredBundleCheck } from "../../lib/bundle-verify";
+import {
+  configuredPublisherTrust,
+  verifyConfiguredBundle,
+  type ConfiguredBundleCheck,
+  type PublisherTrust,
+} from "../../lib/bundle-verify";
 import { useI18n } from "../locale-provider";
 
 type BundleVerifyPanelProps = {
@@ -9,12 +14,14 @@ type BundleVerifyPanelProps = {
   publicKeyPem?: string;
 };
 
-function readConfiguredPublicKey(propKey?: string): string {
+function readConfiguredTrust(propKey?: string): PublisherTrust | undefined {
   const explicit = propKey?.trim();
   if (explicit) return explicit;
-  const envKey =
-    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM?.trim() : undefined;
-  return envKey ?? "";
+  if (typeof process === "undefined") return undefined;
+  return configuredPublisherTrust(
+    process.env?.NEXT_PUBLIC_BUNDLE_PUBLISHER_KEYS,
+    process.env?.NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM,
+  );
 }
 
 function formatTemplate(template: string, values: Record<string, string | number>) {
@@ -35,7 +42,14 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
   const [parseError, setParseError] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const configuredKey = readConfiguredPublicKey(publicKeyPem);
+  let configuredKey: PublisherTrust | undefined;
+  let trustError = "";
+  try {
+    configuredKey = readConfiguredTrust(publicKeyPem);
+  } catch (err) {
+    // Misconfigured pinned keys must fail closed, never fall back to "unverified".
+    trustError = err instanceof Error ? err.message : String(err);
+  }
 
   async function runVerification() {
     setParseError(false);
@@ -53,6 +67,10 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
     }
     setBusy(true);
     try {
+      if (trustError) {
+        setResult({ status: "failed", errors: [trustError], rulepackCount: 0 });
+        return;
+      }
       setResult(await verifyConfiguredBundle(parsed, files, configuredKey));
     } finally {
       setBusy(false);
@@ -65,7 +83,7 @@ export function BundleVerifyPanel({ publicKeyPem }: BundleVerifyPanelProps) {
       <div className="filters">
         <p>
           {t("bundle.verify_intro")}{" "}
-          {configuredKey ? t("bundle.verify_key_active") : t("bundle.verify_key_missing")}
+          {configuredKey || trustError ? t("bundle.verify_key_active") : t("bundle.verify_key_missing")}
         </p>
         <label>
           {t("bundle.verify_manifest_label")}

@@ -1,7 +1,7 @@
-import { verifyConfiguredBundle, type BundleManifest } from "./bundle-verify.ts";
+import { verifyConfiguredBundle, type BundleManifest, type PublisherTrust } from "./bundle-verify.ts";
 import type { LiveProgram, ProgramSearchParams, ProgramSearchResult } from "./cloud-programs.ts";
 
-// The ECDSA signature covers only the manifest (entries, kid,
+// The ECDSA signature covers only the manifest (entries, expires_at, kid,
 // public_key_pem, rulepacks) and, through entry digests, the rulepack
 // files. The envelope fields region, exported_at, and wasm_base64 are
 // NOT authenticated: never display region as verified, and never store
@@ -49,8 +49,8 @@ export function parseRegionalBundle(value: unknown): RegionalBundle {
   return b as RegionalBundle;
 }
 
-export async function verifyRegionalBundle(bundle: RegionalBundle, publicKeyPem?: string) {
-  const result = await verifyConfiguredBundle(bundle.manifest, bundle.files, publicKeyPem);
+export async function verifyRegionalBundle(bundle: RegionalBundle, trust?: PublisherTrust) {
+  const result = await verifyConfiguredBundle(bundle.manifest, bundle.files, trust);
   if (result.status !== "verified") {
     const detail = result.errors.length ? `: ${result.errors.join("; ")}` : " (no configured public key)";
     throw new Error(`Regional bundle verification ${result.status}${detail}`);

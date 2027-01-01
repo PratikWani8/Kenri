@@ -12,6 +12,7 @@ import {
   verifyRegionalBundle,
   type CachedRegionalBundle,
 } from "../lib/regional-bundle";
+import { configuredPublisherTrust, isPublisherTrustConfigured } from "../lib/bundle-verify";
 import { useI18n } from "./locale-provider";
 import { deleteRegionalBundle, listRegionalBundles, saveRegionalBundle } from "../lib/vault-idb";
 
@@ -36,7 +37,9 @@ export function RegionalBundlePanel() {
   const [message, setMessage] = useState<BundleMessage | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const pinnedKeysJson = process.env.NEXT_PUBLIC_BUNDLE_PUBLISHER_KEYS;
   const publicKey = process.env.NEXT_PUBLIC_BUNDLE_PUBLIC_KEY_PEM;
+  const trustConfigured = isPublisherTrustConfigured(pinnedKeysJson, publicKey);
   const wasmSha256 = process.env.NEXT_PUBLIC_KENRI_WASM_SHA256;
 
   async function refresh() {
@@ -53,7 +56,8 @@ export function RegionalBundlePanel() {
     setBusy(true); setMessage(null);
     try {
       const bundle = parseRegionalBundle(JSON.parse(await file.text()));
-      await verifyRegionalBundle(bundle, publicKey);
+      // Malformed pinned-key JSON throws here and fails the import.
+      await verifyRegionalBundle(bundle, configuredPublisherTrust(pinnedKeysJson, publicKey));
       // The envelope WASM payload is unauthenticated: keep it only if
       // it matches the configured digest, otherwise drop it.
       const importedWasm = await verifiedImportedWasm(bundle, wasmSha256);
@@ -95,8 +99,8 @@ export function RegionalBundlePanel() {
     </summary>
     <div className="regional-bundle-body">
       <p role="status">{online ? t("bundle.status_online") : t("bundle.status_offline")} {t("bundle.no_telemetry")}</p>
-      <label>{t("bundle.load_label")} <input type="file" accept="application/json,.json" disabled={busy || !publicKey} onChange={(e) => { const f = e.target.files?.[0]; if (f) void importBundle(f); e.target.value = ""; }} /></label>
-      {!publicKey && <p className="muted">{t("bundle.not_enabled")}</p>}
+      <label>{t("bundle.load_label")} <input type="file" accept="application/json,.json" disabled={busy || !trustConfigured} onChange={(e) => { const f = e.target.files?.[0]; if (f) void importBundle(f); e.target.value = ""; }} /></label>
+      {!trustConfigured && <p className="muted">{t("bundle.not_enabled")}</p>}
       {renderedMessage && <p role="status">{renderedMessage}</p>}
       {bundles.map((bundle) => {
         const wasmStatus = bundle.wasm_base64 && bundle.wasm_source === "verified-digest"

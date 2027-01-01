@@ -83,8 +83,10 @@ function isPlausibleSgNric(value) {
 
 export function looksLikeNationalId(raw) {
   const normalized = String(raw).replace(/[\s-]/g, '');
-  if (/^\d{9}$/.test(normalized) && isPlausibleSsn(normalized)) return 'US_SSN';
+  // A 9-digit value can pass both checks. The Luhn-checked SIN test is the
+  // stricter one, so it runs first; anything else SSA could issue is US_SSN.
   if (isPlausibleSin(normalized)) return 'CA_SIN';
+  if (/^\d{9}$/.test(normalized) && isPlausibleSsn(normalized)) return 'US_SSN';
   if (/^[2-9]\d{11}$/.test(normalized) && verhoeffCheck(normalized)) return 'IN_AADHAAR';
   if (isPlausibleZaId(normalized)) return 'ZA_ID';
   if (isPlausibleUkNino(normalized)) return 'UK_NINO';

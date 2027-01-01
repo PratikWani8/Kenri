@@ -30,6 +30,7 @@ jobs:
           go test -run='^$' -fuzz='^FuzzParseExpr$' -fuzztime=30s .
           go test -run='^$' -fuzz='^FuzzEvaluate$' -fuzztime=30s .
           go test -run='^$' -fuzz='^FuzzParseDecimal$' -fuzztime=30s .
+          go test -run='^$' -fuzz='^FuzzDecimalScale$' -fuzztime=30s .
           go test -run='^$' -fuzz='^FuzzParseISODate$' -fuzztime=30s .
           go test -run='^$' -fuzz='^FuzzInteractionGraph$' -fuzztime=30s .
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -2,6 +2,7 @@ import { loadWasmEngine } from "./wasm-loader.mjs";
 
 import {
   collectAnswers,
+  countAnswered,
   evaluateLocal,
   getCurrencyDecimals,
   isExpired,
@@ -617,18 +618,10 @@ export class KenriCheck extends HTMLElement {
     form.append(actions, status);
 
     const updateProgress = () => {
-      const data = new FormData(form);
-
-      const answered = rulepack.inputs.filter(
-        ({ id }) => {
-          const value = data.get(id);
-
-          return (
-            typeof value === "string" &&
-            value !== ""
-          );
-        },
-      ).length;
+      const answered = countAnswered(
+        rulepack.inputs,
+        new FormData(form),
+      );
 
       progress.value = answered;
 

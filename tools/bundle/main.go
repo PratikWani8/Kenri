@@ -9,12 +9,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +30,7 @@ const (
 	envBundleKey       = "KENRI_BUNDLE_KEY"
 	envBundleKID       = "KENRI_BUNDLE_KID"
 	envBundleEphemeral = "KENRI_BUNDLE_EPHEMERAL"
+	envBundleExpires   = "KENRI_BUNDLE_EXPIRES"
 	ephemeralKID       = "ephemeral"
 )
 
@@ -36,6 +40,11 @@ type bundleManifest struct {
 	Signature string            `json:"signature_hex"`
 	PublicKey string            `json:"public_key_pem,omitempty"`
 	KID       string            `json:"kid,omitempty"`
+	// ExpiresAt is an optional RFC 3339 UTC instant after which verifiers
+	// must reject the bundle. It is covered by the signature, so a mirror
+	// cannot extend or strip it, and it bounds how long an old bundle can
+	// be replayed after a newer one is published.
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 type signOptions struct {
@@ -43,6 +52,14 @@ type signOptions struct {
 	KID       string
 	Ephemeral bool
 	Target    string
+	ExpiresAt string
+}
+
+// pinnedKey is a publisher key the verifier trusts independently of the
+// bundle. An empty KID matches any bundle kid (the single-key form).
+type pinnedKey struct {
+	KID string
+	Pub *ecdsa.PublicKey
 }
 
 func main() {
@@ -63,15 +80,42 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	}
 
 	if len(args) >= 1 && args[0] == "verify" {
-		if len(args) != 3 {
-			fmt.Fprintln(stderr, "usage: bundle verify <manifest.json> <public-key.pem>")
+		if len(args) < 3 {
+			fmt.Fprintln(stderr, "usage: bundle verify <manifest.json> <[kid=]public-key.pem>...")
 			return 1
 		}
-		if err := verifyBundle(args[1], args[2]); err != nil {
+		pins, err := loadPinnedKeys(args[2:])
+		if err != nil {
+			fmt.Fprintf(stderr, "bundle verify failed: %v\n", err)
+			return 1
+		}
+		if err := verifyBundleWithPins(args[1], pins, time.Now()); err != nil {
 			fmt.Fprintf(stderr, "bundle verify failed: %v\n", err)
 			return 1
 		}
 		fmt.Fprintln(stdout, "bundle verify: OK")
+		return 0
+	}
+
+	if len(args) >= 1 && args[0] == "sign-file" {
+		return runSignFiles(args[1:], stdout, stderr, getenv)
+	}
+
+	if len(args) >= 1 && args[0] == "verify-file" {
+		if len(args) < 4 {
+			fmt.Fprintln(stderr, "usage: bundle verify-file <file> <file.sig> <[kid=]public-key.pem>...")
+			return 1
+		}
+		pins, err := loadPinnedKeys(args[3:])
+		if err != nil {
+			fmt.Fprintf(stderr, "verify-file failed: %v\n", err)
+			return 1
+		}
+		if err := verifyFileSignature(args[1], args[2], pins); err != nil {
+			fmt.Fprintf(stderr, "verify-file failed: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "verify-file: OK %s\n", filepath.Base(args[1]))
 		return 0
 	}
 
@@ -118,6 +162,7 @@ func parseSignOptions(args []string, getenv func(string) string) (signOptions, e
 	keyFlag := fs.String("key", "", "path to a PEM ECDSA P-256 signing private key")
 	kidFlag := fs.String("kid", "", "key identifier recorded in the bundle manifest")
 	ephemeralFlag := fs.Bool("ephemeral", false, "generate an ephemeral signing key (dev/test only)")
+	expiresFlag := fs.String("expires", "", "bundle expiry: an RFC 3339 instant or a Go duration from now (e.g. 2160h)")
 	if err := fs.Parse(args); err != nil {
 		return signOptions{}, err
 	}
@@ -161,7 +206,75 @@ func parseSignOptions(args []string, getenv func(string) string) (signOptions, e
 	if opts.Ephemeral && opts.KID == "" {
 		opts.KID = ephemeralKID
 	}
+	expires := strings.TrimSpace(*expiresFlag)
+	if expires == "" {
+		expires = strings.TrimSpace(getenv(envBundleExpires))
+	}
+	if expires != "" {
+		normalized, err := normalizeExpiry(expires, time.Now())
+		if err != nil {
+			return signOptions{}, err
+		}
+		opts.ExpiresAt = normalized
+	}
 	return opts, nil
+}
+
+// normalizeExpiry turns an RFC 3339 instant or a duration from now into the
+// canonical RFC 3339 UTC form recorded in the manifest. Expiries that are
+// not strictly in the future are refused so a signer cannot publish a
+// bundle every verifier would reject.
+func normalizeExpiry(value string, now time.Time) (string, error) {
+	var at time.Time
+	if d, err := time.ParseDuration(value); err == nil {
+		at = now.Add(d)
+	} else if parsed, err := parseRFC3339Strict(value); err == nil {
+		at = parsed
+	} else {
+		return "", fmt.Errorf("expires: %q is neither an RFC 3339 time nor a duration", value)
+	}
+	at = at.UTC().Truncate(time.Second)
+	if !at.After(now) {
+		return "", fmt.Errorf("expires: %s is not in the future", at.Format(time.RFC3339))
+	}
+	return at.Format(time.RFC3339), nil
+}
+
+// rfc3339Strict is the exact RFC 3339 date-time shape, matching the web
+// verifier: two-digit fields, an uppercase T and Z, an optional fraction
+// after a dot, and a numeric offset with a captured hour and minute.
+// time.Parse alone is looser: it accepts a single-digit hour, a comma before
+// the fraction, and offsets such as +24:00 or +00:60.
+var rfc3339Strict = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$`)
+
+// parseRFC3339Strict parses an RFC 3339 time only if it has the exact shape
+// above and an offset within ±23:59. time.Parse then rejects out-of-range
+// calendar days and clock fields.
+func parseRFC3339Strict(value string) (time.Time, error) {
+	m := rfc3339Strict.FindStringSubmatch(value)
+	if m == nil {
+		return time.Time{}, fmt.Errorf("%q is not an RFC 3339 date-time", value)
+	}
+	if m[1] != "" && (m[1] > "23" || m[2] > "59") {
+		return time.Time{}, fmt.Errorf("time zone offset out of range in %q", value)
+	}
+	return time.Parse(time.RFC3339, value)
+}
+
+// checkExpiry rejects a bundle whose signed expires_at is malformed or has
+// passed. A bundle without expires_at never expires (older bundles).
+func checkExpiry(expiresAt string, now time.Time) error {
+	if expiresAt == "" {
+		return nil
+	}
+	at, err := parseRFC3339Strict(expiresAt)
+	if err != nil {
+		return fmt.Errorf("bundle expires_at %q is not an RFC 3339 time", expiresAt)
+	}
+	if !now.Before(at) {
+		return fmt.Errorf("bundle expired at %s", at.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 func truthy(v string) bool {
@@ -177,6 +290,9 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 	files, err := rpfile.FindRulepacks(opts.Target)
 	if err != nil {
 		return bundleManifest{}, err
+	}
+	if len(files) == 0 {
+		return bundleManifest{}, fmt.Errorf("no rulepacks found under %s: refusing to sign an empty bundle", opts.Target)
 	}
 	sort.Strings(files)
 
@@ -221,6 +337,7 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 		Rulepacks: rulepacks,
 		PublicKey: string(pubPEM),
 		KID:       opts.KID,
+		ExpiresAt: opts.ExpiresAt,
 	}
 	payload, err := canonicalSignedPayload(&manifest)
 	if err != nil {
@@ -237,9 +354,12 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 
 // signedManifestContent is the canonical payload bound by the ECDSA signature.
 // Field order is part of the encoding and must stay aligned with the web verifier:
-// entries, kid, public_key_pem, rulepacks. encoding/json sorts the entries map keys.
+// entries, expires_at, kid, public_key_pem, rulepacks. encoding/json sorts the
+// entries map keys. expires_at is omitted when empty, so bundles signed before
+// it existed keep the same payload bytes and still verify.
 type signedManifestContent struct {
 	Entries   map[string]string `json:"entries"`
+	ExpiresAt string            `json:"expires_at,omitempty"`
 	KID       string            `json:"kid"`
 	PublicKey string            `json:"public_key_pem"`
 	Rulepacks []engine.Rulepack `json:"rulepacks"`
@@ -250,6 +370,7 @@ func canonicalSignedPayload(m *bundleManifest) ([]byte, error) {
 	sortRulepacks(rulepacks)
 	payload, err := json.Marshal(signedManifestContent{
 		Entries:   m.Entries,
+		ExpiresAt: m.ExpiresAt,
 		KID:       m.KID,
 		PublicKey: m.PublicKey,
 		Rulepacks: rulepacks,
@@ -351,7 +472,21 @@ func manifestEntryPath(file string) (string, error) {
 	return entry, nil
 }
 
+// verifyBundle checks a manifest against a single trusted public key.
 func verifyBundle(manifestPath, pubKeyPath string) error {
+	pins, err := loadPinnedKeys([]string{pubKeyPath})
+	if err != nil {
+		return err
+	}
+	return verifyBundleWithPins(manifestPath, pins, time.Now())
+}
+
+// verifyBundleWithPins checks a manifest against a set of pinned publisher
+// keys. Keys pinned with a kid only verify bundles carrying that kid, so a
+// verifier can trust the current and previous keys during a rotation and
+// drop the old one afterwards. The embedded public_key_pem is never a
+// trust root.
+func verifyBundleWithPins(manifestPath string, pins []pinnedKey, now time.Time) error {
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return err
@@ -360,23 +495,11 @@ func verifyBundle(manifestPath, pubKeyPath string) error {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	pubPEM, err := os.ReadFile(pubKeyPath)
-	if err != nil {
-		return err
+	candidates := pinsForKID(pins, m.KID)
+	if len(candidates) == 0 {
+		return fmt.Errorf("bundle kid %q is not a pinned publisher key", m.KID)
 	}
-	block, _ := pem.Decode(pubPEM)
-	if block == nil {
-		return fmt.Errorf("invalid PEM public key")
-	}
-	pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return err
-	}
-	pub, ok := pubAny.(*ecdsa.PublicKey)
-	if !ok {
-		return fmt.Errorf("not an ECDSA public key")
-	}
-	if err := requireP256(pub.Curve); err != nil {
+	if err := checkExpiry(m.ExpiresAt, now); err != nil {
 		return err
 	}
 	if err := checkManifestConsistency(&m, filepath.Dir(manifestPath)); err != nil {
@@ -391,8 +514,85 @@ func verifyBundle(manifestPath, pubKeyPath string) error {
 	if err != nil {
 		return err
 	}
-	if !ecdsa.VerifyASN1(pub, digest[:], sig) {
-		return fmt.Errorf("ECDSA P-256 signature verification failed")
+	for _, pin := range candidates {
+		if ecdsa.VerifyASN1(pin.Pub, digest[:], sig) {
+			return checkEmbeddedPublicKey(m.PublicKey, pin.Pub)
+		}
+	}
+	return fmt.Errorf("ECDSA P-256 signature verification failed")
+}
+
+func pinsForKID(pins []pinnedKey, kid string) []pinnedKey {
+	out := make([]pinnedKey, 0, len(pins))
+	for _, pin := range pins {
+		if pin.KID == "" || pin.KID == kid {
+			out = append(out, pin)
+		}
+	}
+	return out
+}
+
+// loadPinnedKeys reads public keys given as "path" or "kid=path".
+func loadPinnedKeys(specs []string) ([]pinnedKey, error) {
+	if len(specs) == 0 {
+		return nil, fmt.Errorf("at least one pinned public key is required")
+	}
+	pins := make([]pinnedKey, 0, len(specs))
+	for _, spec := range specs {
+		kid, keyPath := "", spec
+		if i := strings.Index(spec, "="); i > 0 {
+			kid, keyPath = strings.TrimSpace(spec[:i]), spec[i+1:]
+		}
+		pemBytes, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, err
+		}
+		pub, err := parsePublicKeyPEM(pemBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", keyPath, err)
+		}
+		pins = append(pins, pinnedKey{KID: kid, Pub: pub})
+	}
+	return pins, nil
+}
+
+func parsePublicKeyPEM(pemBytes []byte) (*ecdsa.PublicKey, error) {
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return nil, fmt.Errorf("invalid PEM public key")
+	}
+	pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	pub, ok := pubAny.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("not an ECDSA public key")
+	}
+	if err := requireP256(pub.Curve); err != nil {
+		return nil, err
+	}
+	return pub, nil
+}
+
+// checkEmbeddedPublicKey rejects a manifest that advertises a different key
+// from the one that verified it. The signature covers public_key_pem, but that
+// alone does not prove the advertised key is the signing key. A manifest
+// without an embedded key has nothing to compare.
+func checkEmbeddedPublicKey(embedded string, pub *ecdsa.PublicKey) error {
+	if embedded == "" {
+		return nil
+	}
+	block, _ := pem.Decode([]byte(embedded))
+	if block == nil {
+		return fmt.Errorf("manifest public_key_pem is not valid PEM")
+	}
+	manifestPub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse manifest public_key_pem: %w", err)
+	}
+	if !pub.Equal(manifestPub) {
+		return fmt.Errorf("manifest public_key_pem does not match the verification key")
 	}
 	return nil
 }
@@ -509,17 +709,22 @@ func resolveContained(root, entry string) (string, error) {
 	if err := ensureInside(absRoot, absJoined, entry); err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(absJoined); err == nil {
-		rootResolved, rootErr := filepath.EvalSymlinks(absRoot)
-		if rootErr != nil {
-			rootResolved = absRoot
-		}
-		if err := ensureInside(rootResolved, resolved, entry); err != nil {
-			return "", err
-		}
-		return resolved, nil
+	resolved, err := filepath.EvalSymlinks(absJoined)
+	if errors.Is(err, fs.ErrNotExist) {
+		return absJoined, nil
 	}
-	return absJoined, nil
+	if err != nil {
+		// Containment cannot be proven for a path that cannot be resolved.
+		return "", fmt.Errorf("entry %s: resolve symlinks: %w", entry, err)
+	}
+	rootResolved, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve bundle root: %w", err)
+	}
+	if err := ensureInside(rootResolved, resolved, entry); err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 func ensureInside(root, candidate, entry string) error {

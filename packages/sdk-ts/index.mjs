@@ -130,7 +130,13 @@ export class KenriClient {
   }
 
   async _request(path, options = {}) {
-    const { timeoutMs = this.timeoutMs, signal, maxRetries = this.maxRetries, ...rest } = options;
+    const { timeoutMs = this.timeoutMs, signal, maxRetries = this.maxRetries, headers, ...rest } = options;
+    // Content-Type only when there is a body: a GET with it is not a "simple"
+    // request, so browsers would send a CORS preflight for every list call.
+    const requestHeaders = {
+      ...(rest.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(headers || {}),
+    };
     const retries = normalizeMaxRetries(maxRetries);
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -150,7 +156,7 @@ export class KenriClient {
         res = await this.fetch(`${this.baseUrl}${path}`, {
           ...rest,
           signal: fetchSignal,
-          headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+          headers: requestHeaders,
         });
       } finally {
         clearTimeout(timer);
@@ -222,8 +228,11 @@ export class KenriClient {
   }
 
   screen(rulepacks, inputs, asOf, options = {}) {
-    const { includeHints, ...requestOptions } = options;
+    const { includeHints, jurisdiction, ...requestOptions } = options;
     const payload = { rulepacks, inputs, as_of: asOf };
+    if (typeof jurisdiction === 'string' && jurisdiction !== '') {
+      payload.jurisdiction = jurisdiction;
+    }
     if (includeHints !== undefined) {
       payload.include_hints = includeHints;
     }

@@ -445,13 +445,10 @@ func (c *evalCtx) evalCall(n *exprNode) (k3Val, error) {
 			return k3Val{}, fmt.Errorf("count expects 1 list argument")
 		}
 		rv := reflect.ValueOf(vals[0].val)
-		if rv.IsValid() && rv.Kind() == reflect.Slice {
+		if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
 			return knownVal(int64(rv.Len()), used), nil
 		}
-		if _, ok := toMemberSlice(vals[0].val); !ok {
-			return k3Val{}, fmt.Errorf("count expects a list")
-		}
-		return knownVal(int64(reflect.ValueOf(vals[0].val).Len()), used), nil
+		return k3Val{}, fmt.Errorf("count expects a list")
 	case "sum":
 		if len(vals) != 2 {
 			return k3Val{}, fmt.Errorf("sum expects (list, field)")

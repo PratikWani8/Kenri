@@ -5,8 +5,10 @@
 // and rulepacks) with ECDSA ASN.1/DER. Here we rebuild the same canonical
 // payload (Go struct field order, sorted map keys, omitempty, HTML
 // escaping), convert the DER signature to the raw r||s form WebCrypto
-// expects, and verify against a configured public key — never a key
-// that arrives inside the bundle itself.
+// expects, and verify against configured publisher keys — never a key
+// that arrives inside the bundle itself. A signed `expires_at` bounds how
+// long a bundle is accepted, and pinning keys by `kid` lets a deployment
+// trust the current and previous publisher keys while rotating.
 export interface BundleManifest {
   entries: Record<string, string>;
   rulepacks: Array<{
@@ -48,6 +50,33 @@ export interface BundleManifest {
   signature_hex: string;
   public_key_pem?: string;
   kid?: string;
+  /** Signed RFC 3339 instant after which the bundle must be rejected. */
+  expires_at?: string;
+}
+
+/** A publisher key trusted independently of any bundle. */
+export interface PinnedPublisherKey {
+  /** Must equal the bundle's signed `kid`. */
+  kid: string;
+  /** ECDSA P-256 SPKI public key PEM. */
+  publicKeyPem: string;
+  /**
+   * Optional RFC 3339 instant after which this key is no longer trusted.
+   * Set it on the previous key during a rotation so both keys verify until
+   * the transition window closes.
+   */
+  retiresAt?: string;
+}
+
+/**
+ * Trust configuration: a single PEM (the original form, any kid) or a list
+ * of pinned publisher keys selected by kid.
+ */
+export type PublisherTrust = string | readonly PinnedPublisherKey[];
+
+export interface VerifyOptions {
+  /** Clock used for expiry checks; defaults to the current time. */
+  now?: Date;
 }
 
 export interface BundleVerification {
@@ -62,26 +91,140 @@ export interface ConfiguredBundleCheck {
 }
 
 /**
- * Optional client-side bundle check against an externally configured ECDSA
- * P-256 public key. Never falls back to a public key embedded inside the
- * bundle itself.
+ * Optional client-side bundle check against externally configured publisher
+ * keys. Never falls back to a public key embedded inside the bundle itself.
+ * With pinned keys, the bundle's kid selects the key: an unpinned kid or a
+ * retired key fails rather than trying other keys.
  */
 export async function verifyConfiguredBundle(
   manifest: unknown,
   files: Record<string, Uint8Array | string>,
-  configuredPublicKeyPem?: string,
+  trust?: PublisherTrust,
+  options: VerifyOptions = {},
 ): Promise<ConfiguredBundleCheck> {
-  const key = configuredPublicKeyPem?.trim();
   const rulepackCount = isValidBundle(manifest) ? manifest.rulepacks.length : 0;
-  if (!key) {
+  if (typeof trust === "string" || trust === undefined) {
+    const key = trust?.trim();
+    if (!key) {
+      return { status: "unverified", errors: [], rulepackCount };
+    }
+    const result = await verifyBundle(manifest, files, key, options);
+    return { status: result.ok ? "verified" : "failed", errors: result.errors, rulepackCount };
+  }
+  if (trust.length === 0) {
     return { status: "unverified", errors: [], rulepackCount };
   }
-  const result = await verifyBundle(manifest, files, key);
-  return {
-    status: result.ok ? "verified" : "failed",
-    errors: result.errors,
-    rulepackCount,
-  };
+  if (!isValidBundle(manifest)) {
+    return { status: "failed", errors: ["bundle manifest is malformed"], rulepackCount };
+  }
+  const selected = selectPinnedKey(trust, manifest.kid ?? "", options.now ?? new Date());
+  if ("error" in selected) {
+    return { status: "failed", errors: [selected.error], rulepackCount };
+  }
+  const result = await verifyBundle(manifest, files, selected.key.publicKeyPem, options);
+  return { status: result.ok ? "verified" : "failed", errors: result.errors, rulepackCount };
+}
+
+function selectPinnedKey(
+  pins: readonly PinnedPublisherKey[],
+  kid: string,
+  now: Date,
+): { key: PinnedPublisherKey } | { error: string } {
+  const key = kid ? pins.find((pin) => pin.kid === kid) : undefined;
+  if (!key) return { error: `bundle kid ${JSON.stringify(kid)} is not a pinned publisher key` };
+  if (key.retiresAt !== undefined) {
+    const retires = parseRfc3339(key.retiresAt);
+    if (retires === null) return { error: `pinned key ${kid} has an invalid retiresAt` };
+    if (now.getTime() >= retires) return { error: `pinned key ${kid} retired at ${key.retiresAt}` };
+  }
+  return { key };
+}
+
+/**
+ * Build the trust configuration from deployment settings. A JSON array of
+ * pinned keys takes precedence over the single-PEM setting; malformed
+ * pinned-key JSON throws rather than silently disabling verification.
+ */
+export function configuredPublisherTrust(
+  pinnedKeysJson?: string,
+  singlePublicKeyPem?: string,
+): PublisherTrust | undefined {
+  const raw = pinnedKeysJson?.trim();
+  if (raw) return parsePinnedPublisherKeys(raw);
+  const pem = singlePublicKeyPem?.trim();
+  return pem ? pem : undefined;
+}
+
+/**
+ * Whether either trust setting is present, so the UI can enable bundle
+ * import. Pinned keys alone are enough; malformed JSON still counts as
+ * configured so the import fails loudly instead of looking disabled.
+ */
+export function isPublisherTrustConfigured(pinnedKeysJson?: string, singlePublicKeyPem?: string): boolean {
+  return Boolean(pinnedKeysJson?.trim() || singlePublicKeyPem?.trim());
+}
+
+export function parsePinnedPublisherKeys(raw: string): PinnedPublisherKey[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error("pinned publisher keys must be a JSON array");
+  }
+  if (!Array.isArray(data)) throw new Error("pinned publisher keys must be a JSON array");
+  const seen = new Set<string>();
+  return data.map((item, index) => {
+    const entry = item as Partial<PinnedPublisherKey> | null;
+    if (!entry || typeof entry !== "object") throw new Error(`pinned key ${index} is not an object`);
+    const kid = typeof entry.kid === "string" ? entry.kid.trim() : "";
+    const publicKeyPem = typeof entry.publicKeyPem === "string" ? entry.publicKeyPem.trim() : "";
+    if (!kid) throw new Error(`pinned key ${index} needs a kid`);
+    if (!publicKeyPem.includes("-----BEGIN PUBLIC KEY-----")) {
+      throw new Error(`pinned key ${kid} needs a PEM publicKeyPem`);
+    }
+    if (seen.has(kid)) throw new Error(`pinned key ${kid} is listed twice`);
+    seen.add(kid);
+    if (entry.retiresAt !== undefined) {
+      if (typeof entry.retiresAt !== "string" || parseRfc3339(entry.retiresAt) === null) {
+        throw new Error(`pinned key ${kid} has an invalid retiresAt`);
+      }
+      return { kid, publicKeyPem, retiresAt: entry.retiresAt };
+    }
+    return { kid, publicKeyPem };
+  });
+}
+
+const RFC3339 =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Parse a strict RFC 3339 timestamp to epoch ms, or null. Shape alone is not
+ * enough: Date.parse silently rolls 2027-02-30 into March and 24:00 into the
+ * next day, so calendar, clock and offset ranges are checked first.
+ */
+export function parseRfc3339(value: string): number | null {
+  const m = RFC3339.exec(value);
+  if (!m) return null;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (m[7] !== undefined && (Number(m[7]) > 23 || Number(m[8]) > 59)) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** Reject a malformed or passed `expires_at`; absent means no expiry. */
+export function bundleExpiryError(expiresAt: string | undefined, now: Date): string | null {
+  if (expiresAt === undefined || expiresAt === "") return null;
+  const at = parseRfc3339(expiresAt);
+  if (at === null) return `bundle expires_at ${JSON.stringify(expiresAt)} is not an RFC 3339 time`;
+  if (now.getTime() >= at) return `bundle expired at ${expiresAt}`;
+  return null;
 }
 
 const HEX_64 = /^[0-9a-f]{64}$/i;
@@ -94,6 +237,7 @@ export function isValidBundle(data: unknown): data is BundleManifest {
   if (digests.length === 0 || !digests.every((d) => typeof d === "string" && HEX_64.test(d))) return false;
   if (!Array.isArray(b.rulepacks) || b.rulepacks.length === 0) return false;
   if (!b.rulepacks.every((r) => r && typeof r.id === "string" && r.id !== "")) return false;
+  if (b.expires_at !== undefined && typeof b.expires_at !== "string") return false;
   return typeof b.signature_hex === "string" && /^[0-9a-f]+$/i.test(b.signature_hex);
 }
 
@@ -238,12 +382,13 @@ function compareRulepacks(a: BundleManifest["rulepacks"][number], b: BundleManif
 
 /**
  * Canonical signed payload matching tools/bundle:
- * json.Marshal({entries, kid, public_key_pem, rulepacks}).
+ * json.Marshal({entries, expires_at (omitempty), kid, public_key_pem, rulepacks}).
  */
 export function canonicalSignedPayload(manifest: BundleManifest): string {
   const rulepacks = [...manifest.rulepacks].sort(compareRulepacks);
   return `{${[
     `"entries":${canonicalEntries(manifest.entries)}`,
+    ...(manifest.expires_at ? [`"expires_at":${goJSONString(manifest.expires_at)}`] : []),
     `"kid":${goJSONString(manifest.kid ?? "")}`,
     `"public_key_pem":${goJSONString(manifest.public_key_pem ?? "")}`,
     `"rulepacks":[${rulepacks.map((rulepack) => canonicalRulepack(rulepack)).join(",")}]`,
@@ -323,18 +468,22 @@ export async function sha256Hex(data: Uint8Array | string): Promise<string> {
 /**
  * Verify a bundle end to end. `files` maps entry paths to their raw
  * contents; every entry must be present and hash to its recorded
- * digest, entries and rulepacks must not diverge in count, and the
- * signature must verify against the configured public key.
+ * digest, entries and rulepacks must not diverge in count, the signed
+ * `expires_at` (if any) must not have passed, and the signature must
+ * verify against the configured public key.
  */
 export async function verifyBundle(
   data: unknown,
   files: Record<string, Uint8Array | string>,
   publicKey: CryptoKey | string,
+  options: VerifyOptions = {},
 ): Promise<BundleVerification> {
   const errors: string[] = [];
   if (!isValidBundle(data)) {
     return { ok: false, errors: ["bundle manifest is malformed"] };
   }
+  const expiry = bundleExpiryError(data.expires_at, options.now ?? new Date());
+  if (expiry) errors.push(expiry);
   if (Object.keys(data.entries).length !== data.rulepacks.length) {
     errors.push(
       `entries (${Object.keys(data.entries).length}) and rulepacks (${data.rulepacks.length}) diverge`,

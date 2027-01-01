@@ -54,6 +54,30 @@ jobs:
           sha256sum dist/kenri.wasm dist/kenri.wasm.spdx.json dist/kenri-go.spdx.json > dist/checksums.txt
           cp dist/checksums.txt packages/engine/cmd/wasm/SHA256SUMS.txt
           cat dist/checksums.txt
+      # Detached ECDSA P-256 signatures from the pinned publisher key
+      # (ADR-0008). The private key lives only in the repository secret;
+      # forks and repos without it skip signing instead of failing.
+      # Verify with: go run ./tools/bundle verify-file <file> <file>.sig <kid>=<publisher.pem>
+      - name: Sign release artifacts with the publisher key
+        env:
+          KENRI_BUNDLE_KEY: ${{ secrets.KENRI_RELEASE_SIGNING_KEY }}
+          KENRI_BUNDLE_KID: ${{ vars.KENRI_RELEASE_SIGNING_KID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KENRI_BUNDLE_KEY}" ]; then
+            echo "::notice::KENRI_RELEASE_SIGNING_KEY is not configured; skipping publisher signatures."
+            exit 0
+          fi
+          if [ -z "${KENRI_BUNDLE_KID}" ]; then
+            echo "::error::Set the KENRI_RELEASE_SIGNING_KID variable to the publisher key id."
+            exit 1
+          fi
+          cd tools
+          go run ./bundle sign-file \
+            "$GITHUB_WORKSPACE/dist/kenri.wasm" \
+            "$GITHUB_WORKSPACE/dist/checksums.txt" \
+            "$GITHUB_WORKSPACE/packages/engine/cmd/wasm/SHA256SUMS.txt"
+          echo "Release artifacts signed with publisher kid \`${KENRI_BUNDLE_KID}\`." >> "$GITHUB_STEP_SUMMARY"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -71,6 +95,8 @@ jobs:
             dist/kenri.wasm.spdx.json
             dist/kenri-go.spdx.json
             packages/engine/cmd/wasm/SHA256SUMS.txt
+            dist/*.sig
+            packages/engine/cmd/wasm/SHA256SUMS.txt.sig
           if-no-files-found: error
 
   publish:
@@ -94,11 +120,16 @@ jobs:
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "${{ github.repository }}" --title "Kenri $TAG" --generate-notes --latest
           fi
-          gh release upload "$TAG" \
-            release-assets/dist/kenri.wasm \
-            release-assets/dist/checksums.txt \
-            release-assets/dist/kenri.wasm.spdx.json \
-            release-assets/dist/kenri-go.spdx.json \
-            release-assets/packages/engine/cmd/wasm/SHA256SUMS.txt \
+          assets=(
+            release-assets/dist/kenri.wasm
+            release-assets/dist/checksums.txt
+            release-assets/dist/kenri.wasm.spdx.json
+            release-assets/dist/kenri-go.spdx.json
+            release-assets/packages/engine/cmd/wasm/SHA256SUMS.txt
+          )
+          # Publisher signatures exist only when the signing secret is set.
+          shopt -s nullglob
+          assets+=(release-assets/dist/*.sig release-assets/packages/engine/cmd/wasm/*.sig)
+          gh release upload "$TAG" "${assets[@]}" \
             --repo "${{ github.repository }}" \
             --clobber

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -37,6 +38,9 @@ const (
 	metricsAuthEnvVar     = "METRICS_AUTH_TOKEN"
 	metricsAddrEnvVar     = "METRICS_ADDR"
 	metricsDisabledEnvVar = "METRICS_DISABLED"
+	// minMetricsAuthTokenBytes matches the worker token rule: a short shared
+	// secret for the metrics endpoint is as weak as a short worker token.
+	minMetricsAuthTokenBytes = 32
 )
 
 // PacketWorkerConfig configures forwarding from POST /v1/packets to worker-packet.
@@ -147,7 +151,14 @@ func loadCatalogAndIndex(root string) ([]SchemeEntry, *engine.SchemeIndex, error
 			entry = &SchemeEntry{ID: rp.ID, Jurisdiction: rp.Jurisdiction, Authority: rp.Authority}
 			byID[rp.ID] = entry
 			order = append(order, rp.ID)
-			if scheme, err := rpfile.LoadScheme(filepath.Join(filepath.Dir(path), "scheme.yaml")); err == nil && scheme.ID == rp.ID {
+			schemePath := filepath.Join(filepath.Dir(path), "scheme.yaml")
+			scheme, schemeErr := rpfile.LoadScheme(schemePath)
+			if schemeErr != nil && !errors.Is(schemeErr, fs.ErrNotExist) {
+				// A scheme file that exists but cannot be read is a broken
+				// catalog, not a missing optional file.
+				return nil, nil, fmt.Errorf("load scheme %s: %w", schemePath, schemeErr)
+			}
+			if schemeErr == nil && scheme.ID == rp.ID {
 				entry.Categories = scheme.Categories
 				if entry.Authority == "" {
 					entry.Authority = scheme.Authority
@@ -245,10 +256,28 @@ func loadSchemeIndex(root string) (*engine.SchemeIndex, error) {
 	return idx, err
 }
 
-func workerConfigFromEnv() PacketWorkerConfig {
+func workerConfigFromEnv() (PacketWorkerConfig, error) {
+	return readWorkerConfig(true)
+}
+
+// readWorkerConfig builds the worker configuration from the environment. With
+// strict set, an invalid timeout is an error, which is what the shipped startup
+// path wants. With strict clear, an invalid timeout keeps the valid worker URL
+// and token and falls back to the default timeout, so the convenience wrappers
+// do not silently disable the packet worker.
+func readWorkerConfig(strict bool) (PacketWorkerConfig, error) {
 	timeout := defaultWorkerTimeout
 	if raw := strings.TrimSpace(os.Getenv(workerTimeoutEnvVar)); raw != "" {
-		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			if strict {
+				return PacketWorkerConfig{}, fmt.Errorf("invalid %s value %q: %w", workerTimeoutEnvVar, raw, err)
+			}
+		} else if parsed <= 0 {
+			if strict {
+				return PacketWorkerConfig{}, fmt.Errorf("invalid %s value %q: must be positive", workerTimeoutEnvVar, raw)
+			}
+		} else {
 			timeout = parsed
 		}
 	}
@@ -263,7 +292,7 @@ func workerConfigFromEnv() PacketWorkerConfig {
 		AuthToken:   strings.TrimSpace(os.Getenv(workerAuthEnvVar)),
 		Timeout:     timeout,
 		SendVersion: sendVersion,
-	}
+	}, nil
 }
 
 func validWorkerRenderURL(base string) (string, bool) {
@@ -293,10 +322,13 @@ func NewMuxWithMetrics(metrics *Metrics, catalogRoot ...string) http.Handler {
 	if len(catalogRoot) > 0 && catalogRoot[0] != "" {
 		root = catalogRoot[0]
 	}
+	// An invalid PACKET_WORKER_TIMEOUT must not throw away a valid worker URL
+	// and token here; main() keeps the fail-fast behaviour.
+	worker, _ := readWorkerConfig(false)
 	return NewMuxWithConfig(APIConfig{
 		CatalogRoot: root,
 		Metrics:     metrics,
-		Worker:      workerConfigFromEnv(),
+		Worker:      worker,
 	})
 }
 
@@ -450,7 +482,7 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		var req evaluateRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeSingleJSON(r.Body, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_json", "malformed request body")
 			return
 		}
@@ -485,7 +517,7 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 
 			var req screenRequest
 
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			if err := decodeSingleJSON(r.Body, &req); err != nil {
 				writeError(
 					w,
 					http.StatusBadRequest,
@@ -620,7 +652,7 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 
 		var req packetRequest
 
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeSingleJSON(r.Body, &req); err != nil {
 			writeError(
 				w,
 				http.StatusBadRequest,
@@ -820,11 +852,29 @@ func authorizeBearer(expectedToken, header string) bool {
 	return subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) == 1
 }
 
+// decodeSingleJSON decodes exactly one JSON value and rejects anything after it,
+// so a body like `{"a":1}{"b":2}` is a bad request instead of silently ignoring
+// the second value.
+func decodeSingleJSON(body io.Reader, dst any) error {
+	dec := json.NewDecoder(body)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the JSON body")
+	}
+	return nil
+}
+
 func parseMetricsAuthToken(raw string) (string, error) {
-	if raw != "" && strings.TrimSpace(raw) == "" {
+	trimmed := strings.TrimSpace(raw)
+	if raw != "" && trimmed == "" {
 		return "", fmt.Errorf("%s must not be whitespace-only", metricsAuthEnvVar)
 	}
-	return strings.TrimSpace(raw), nil
+	if trimmed != "" && len(trimmed) < minMetricsAuthTokenBytes {
+		return "", fmt.Errorf("%s must be at least %d bytes when set", metricsAuthEnvVar, minMetricsAuthTokenBytes)
+	}
+	return trimmed, nil
 }
 
 func parseBoolEnv(name, raw string) (bool, error) {
@@ -972,12 +1022,16 @@ func main() {
 
 	metrics := &Metrics{}
 	limiter := NewRateLimiter(60)
+	worker, err := workerConfigFromEnv()
+	if err != nil {
+		log.Fatalf("api: %v", err)
+	}
 	mux := NewMuxWithConfig(APIConfig{
 		CatalogRoot:      *catalogFlag,
 		Metrics:          metrics,
 		MetricsAuthToken: metricsAuthToken,
 		MetricsDisabled:  publicMetricsDisabled,
-		Worker:           workerConfigFromEnv(),
+		Worker:           worker,
 	})
 	routeMux, _ := mux.(*http.ServeMux)
 	handler := WithCORSHeaders(

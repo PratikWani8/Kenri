@@ -26,16 +26,17 @@ import (
 )
 
 const (
-	defaultTemplateRoot   = "packages/form-templates"
-	defaultListenAddr     = ":8082"
-	defaultShutdownWait   = 10 * time.Second
-	maxRequestBodyBytes   = 1 << 20 // 1 MiB
-	maxTemplateBytes      = 2 << 20 // 2 MiB
-	authEnvVar            = "WORKER_PACKET_AUTH_TOKEN"
-	minAuthTokenBytes     = 32
-	metricsAuthEnvVar     = "METRICS_AUTH_TOKEN"
-	metricsAddrEnvVar     = "METRICS_ADDR"
-	metricsDisabledEnvVar = "METRICS_DISABLED"
+	defaultTemplateRoot      = "packages/form-templates"
+	defaultListenAddr        = ":8082"
+	defaultShutdownWait      = 10 * time.Second
+	maxRequestBodyBytes      = 1 << 20 // 1 MiB
+	maxTemplateBytes         = 2 << 20 // 2 MiB
+	authEnvVar               = "WORKER_PACKET_AUTH_TOKEN"
+	minAuthTokenBytes        = 32
+	minMetricsAuthTokenBytes = 32
+	metricsAuthEnvVar        = "METRICS_AUTH_TOKEN"
+	metricsAddrEnvVar        = "METRICS_ADDR"
+	metricsDisabledEnvVar    = "METRICS_DISABLED"
 )
 
 var (
@@ -512,7 +513,11 @@ func parseMetricsAuthToken(raw string) (string, error) {
 	if raw != "" && strings.TrimSpace(raw) == "" {
 		return "", fmt.Errorf("%s must not be whitespace-only", metricsAuthEnvVar)
 	}
-	return strings.TrimSpace(raw), nil
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && len(trimmed) < minMetricsAuthTokenBytes {
+		return "", fmt.Errorf("%s must be at least %d bytes when set", metricsAuthEnvVar, minMetricsAuthTokenBytes)
+	}
+	return trimmed, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
