@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -230,6 +231,7 @@ func VerifyConsistencyProof(proof ConsistencyProof) error {
 }
 
 // CanonicalSTHPayload returns the sorted-key JSON payload covered by STH signatures.
+// HTML escaping is disabled so Go and JavaScript JSON.stringify produce identical bytes.
 func CanonicalSTHPayload(sth SignedTreeHead) []byte {
 	payload := struct {
 		KeyID     string `json:"key_id"`
@@ -244,8 +246,11 @@ func CanonicalSTHPayload(sth SignedTreeHead) []byte {
 		Timestamp: sth.Timestamp,
 		TreeSize:  sth.TreeSize,
 	}
-	b, _ := json.Marshal(payload)
-	return b
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(payload)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 // SignSTH signs sth using ECDSA P-256 SHA-256 encoded as 64-byte IEEE P1363 hex.
@@ -294,7 +299,7 @@ func VerifySTH(sth SignedTreeHead, trustedKeys map[string]*ecdsa.PublicKey) erro
 }
 
 // LoadLogState reads rollback-protection state. A missing file starts empty;
-// a corrupt file returns an error so protection is never silently disabled.
+// a corrupt or schema-invalid file returns an error so protection is never silently disabled.
 func LoadLogState(path string) (*LogState, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -303,12 +308,27 @@ func LoadLogState(path string) (*LogState, error) {
 	if err != nil {
 		return nil, err
 	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, fmt.Errorf("parse log state %s: top-level value must be a JSON object", path)
+	}
 	var st LogState
-	if err := json.Unmarshal(data, &st); err != nil {
+	if err := json.Unmarshal(trimmed, &st); err != nil {
 		return nil, fmt.Errorf("parse log state %s: %w", path, err)
 	}
 	if st.Entries == nil {
-		st.Entries = map[string]LogStateEntry{}
+		return nil, fmt.Errorf("parse log state %s: missing entries map", path)
+	}
+	for logID, entry := range st.Entries {
+		if strings.TrimSpace(logID) == "" {
+			return nil, fmt.Errorf("parse log state %s: empty log_id key", path)
+		}
+		if entry.TreeSize == 0 {
+			return nil, fmt.Errorf("parse log state %s: log %q has invalid tree_size 0", path, logID)
+		}
+		if _, err := decodeHashHex(entry.RootHash); err != nil {
+			return nil, fmt.Errorf("parse log state %s: log %q: %w", path, logID, err)
+		}
 	}
 	return &st, nil
 }
@@ -387,7 +407,13 @@ func VerifyFederatedMirrors(sths []SignedTreeHead, trustedKeys map[string]*ecdsa
 		observed[key] = normRoot
 	}
 	if state != nil {
-		// Validate all before mutating state.
+		staged := make(map[string]LogStateEntry, len(state.Entries))
+		for k, v := range state.Entries {
+			staged[k] = v
+		}
+		// Validate all heads against the previously persisted state first,
+		// then stage the highest head per log without treating an older head
+		// in the same batch as a rollback.
 		for _, sth := range sths {
 			normRoot := strings.ToLower(strings.TrimSpace(sth.RootHash))
 			if prev, ok := state.Entries[sth.LogID]; ok {
@@ -398,12 +424,17 @@ func VerifyFederatedMirrors(sths []SignedTreeHead, trustedKeys map[string]*ecdsa
 					return fmt.Errorf("conflicting root hash for log %q at tree size %d", sth.LogID, sth.TreeSize)
 				}
 			}
-		}
-		for _, sth := range sths {
-			if err := state.CheckAndAdvance(sth); err != nil {
-				return err
+			cur, exists := staged[sth.LogID]
+			if !exists || sth.TreeSize > cur.TreeSize {
+				staged[sth.LogID] = LogStateEntry{
+					TreeSize:  sth.TreeSize,
+					RootHash:  normRoot,
+					Timestamp: sth.Timestamp,
+					KeyID:     sth.KeyID,
+				}
 			}
 		}
+		state.Entries = staged
 	}
 	return nil
 }
