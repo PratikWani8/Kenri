@@ -223,9 +223,11 @@ export async function verifyFederatedMirrors(sths, trustedKeys, state) {
     observed.set(key, normRoot);
   }
   if (state) {
+    const prevEntries = state.entries && typeof state.entries === "object" ? state.entries : {};
+    const staged = { ...prevEntries };
     for (const sth of sths) {
       const normRoot = String(sth.root_hash).trim().toLowerCase();
-      const prev = state.entries?.[sth.log_id];
+      const prev = prevEntries[sth.log_id];
       if (prev) {
         if (sth.tree_size < prev.tree_size) {
           throw new Error(`Rollback detected for log "${sth.log_id}": got ${sth.tree_size} < highest ${prev.tree_size}`);
@@ -234,8 +236,17 @@ export async function verifyFederatedMirrors(sths, trustedKeys, state) {
           throw new Error(`Conflicting root hash for log "${sth.log_id}" at tree size ${sth.tree_size}`);
         }
       }
+      const cur = staged[sth.log_id];
+      if (!cur || sth.tree_size > cur.tree_size) {
+        staged[sth.log_id] = {
+          tree_size: sth.tree_size,
+          root_hash: normRoot,
+          timestamp: sth.timestamp,
+          key_id: sth.key_id,
+        };
+      }
     }
-    for (const sth of sths) checkAndAdvanceLogState(state, sth);
+    state.entries = staged;
   }
   return true;
 }
