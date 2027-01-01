@@ -45,10 +45,15 @@ export function verifyInclusionProof(
   proof: InclusionProof,
   expectedRootHex: string,
 ): Promise<boolean>;
-export function verifyConsistencyProof(proof: ConsistencyProof): boolean;
+export function buildConsistencyProof(
+  leaves: Array<Uint8Array | string>,
+  firstSize: number,
+): Promise<ConsistencyProof>;
+export function verifyConsistencyProof(proof: ConsistencyProof): Promise<boolean>;
 export function checkAndAdvanceLogState(state: LogState, sth: SignedTreeHead): LogState;
 export function verifyFederatedMirrors(
   sths: SignedTreeHead[],
   trustedKeys: Map<string, CryptoKey> | Record<string, CryptoKey>,
   state?: LogState,
+  consistencyProofs?: ConsistencyProof[],
 ): Promise<boolean>;
