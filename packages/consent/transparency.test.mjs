@@ -52,7 +52,8 @@ test("verifySTH, rollback protection, consistency proofs, and split-view detecti
 
   assert.equal(await verifySTH(sth2, trusted), true);
   await assert.rejects(() => verifySTH({ ...sth2, key_id: "unknown" }, trusted), /unknown/i);
-  await assert.rejects(() => verifySTH({ ...sth2, signature_hex: "00" + sth2.signature_hex.slice(2) }, trusted), /invalid/i);
+  const flippedFirstByte = (parseInt(sth2.signature_hex.slice(0, 2), 16) ^ 0xff).toString(16).padStart(2, "0");
+  await assert.rejects(() => verifySTH({ ...sth2, signature_hex: flippedFirstByte + sth2.signature_hex.slice(2) }, trusted), /invalid/i);
 
   assert.equal(verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: r1, hashes: [] }), true);
   assert.throws(() => verifyConsistencyProof({ first_size: 2, second_size: 2, first_root: r1, second_root: rAlt, hashes: [] }), /conflicting/i);
