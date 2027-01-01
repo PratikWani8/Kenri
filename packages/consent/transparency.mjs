@@ -111,8 +111,54 @@ export async function verifyInclusionProof(leaf, proof, expectedRootHex) {
   return true;
 }
 
-/** Verifies structural consistency between two tree heads. */
-export function verifyConsistencyProof(proof) {
+async function subtreeHash(leaves, start, end) {
+  const n = end - start;
+  if (n === 1) return hashLeaf(leaves[start]);
+  let k = 1;
+  while (k * 2 < n) k *= 2;
+  const left = await subtreeHash(leaves, start, start + k);
+  const right = await subtreeHash(leaves, start + k, end);
+  return hashNode(left, right);
+}
+
+async function subproof(leaves, m, start, end, b) {
+  const n = end - start;
+  if (m === n) {
+    if (b) return [];
+    return [toHex(await subtreeHash(leaves, start, end))];
+  }
+  let k = 1;
+  while (k * 2 < n) k *= 2;
+  if (m <= k) {
+    const leftProof = await subproof(leaves, m, start, start + k, b);
+    const rightHash = toHex(await subtreeHash(leaves, start + k, end));
+    return [...leftProof, rightHash];
+  }
+  const rightProof = await subproof(leaves, m - k, start + k, end, false);
+  const leftHash = toHex(await subtreeHash(leaves, start, start + k));
+  return [...rightProof, leftHash];
+}
+
+/** Builds an RFC 6962 consistency proof showing leaves[0..firstSize] is a prefix of leaves. */
+export async function buildConsistencyProof(leaves, firstSize) {
+  const n = Array.isArray(leaves) ? leaves.length : 0;
+  if (!Number.isInteger(firstSize) || firstSize <= 0 || firstSize > n) {
+    throw new Error("Invalid consistency proof tree sizes");
+  }
+  const firstRoot = toHex(await subtreeHash(leaves, 0, firstSize));
+  const secondRoot = toHex(await subtreeHash(leaves, 0, n));
+  const hashes = firstSize === n ? [] : await subproof(leaves, firstSize, 0, n, true);
+  return {
+    first_size: firstSize,
+    second_size: n,
+    first_root: firstRoot,
+    second_root: secondRoot,
+    hashes,
+  };
+}
+
+/** Verifies an RFC 6962 consistency proof linking first_root to second_root. */
+export async function verifyConsistencyProof(proof) {
   if (!proof || typeof proof !== "object") {
     throw new Error("Invalid consistency proof");
   }
@@ -123,21 +169,67 @@ export function verifyConsistencyProof(proof) {
   }
   const firstRoot = fromHex(proof.first_root, 32, "first_root");
   const secondRoot = fromHex(proof.second_root, 32, "second_root");
-  const hashes = Array.isArray(proof.hashes) ? proof.hashes : [];
+  const rawHashes = Array.isArray(proof.hashes) ? proof.hashes : [];
 
   if (firstSize === secondSize) {
     if (!bytesEqual(firstRoot, secondRoot)) {
       throw new Error("Conflicting roots for identical tree size");
     }
-    if (hashes.length !== 0) {
+    if (rawHashes.length !== 0) {
       throw new Error("Unexpected hashes for equal-size consistency proof");
     }
     return true;
   }
-  if (hashes.length === 0) {
+  if (rawHashes.length === 0) {
     throw new Error("Truncated consistency proof");
   }
-  for (const h of hashes) fromHex(h, 32, "consistency hash");
+  const hashes = rawHashes.map((h) => fromHex(h, 32, "consistency hash"));
+
+  const isExactPowerOfTwo = (x) => (x & (x - 1)) === 0;
+  let fn = firstSize - 1;
+  let sn = secondSize - 1;
+  while ((fn & 1) === 1) {
+    fn >>= 1;
+    sn >>= 1;
+  }
+
+  let fr;
+  let sr;
+  let idx = 0;
+  if (isExactPowerOfTwo(firstSize)) {
+    fr = firstRoot;
+    sr = firstRoot;
+  } else {
+    fr = hashes[0];
+    sr = hashes[0];
+    idx = 1;
+  }
+
+  while (sn > 0) {
+    if ((fn & 1) === 1 || fn === sn) {
+      if (idx >= hashes.length) throw new Error("Truncated consistency proof");
+      const h = hashes[idx++];
+      fr = await hashNode(h, fr);
+      sr = await hashNode(h, sr);
+      while (fn > 0 && (fn & 1) === 0) {
+        fn >>= 1;
+        sn >>= 1;
+      }
+    } else {
+      if (idx >= hashes.length) throw new Error("Truncated consistency proof");
+      const h = hashes[idx++];
+      sr = await hashNode(sr, h);
+    }
+    fn >>= 1;
+    sn >>= 1;
+  }
+
+  if (idx !== hashes.length) {
+    throw new Error("Unexpected extra hashes in consistency proof");
+  }
+  if (!bytesEqual(fr, firstRoot) || !bytesEqual(sr, secondRoot)) {
+    throw new Error("Consistency proof root mismatch");
+  }
   return true;
 }
 
@@ -207,12 +299,17 @@ export function checkAndAdvanceLogState(state, sth) {
   return state;
 }
 
-/** Independently verifies all mirror STHs, detects split-views, and advances state atomically. */
-export async function verifyFederatedMirrors(sths, trustedKeys, state) {
+/**
+ * Independently verifies all mirror STHs, detects split-views, requires
+ * verified consistency proofs when advancing across different tree sizes,
+ * and commits state only after the entire batch succeeds.
+ */
+export async function verifyFederatedMirrors(sths, trustedKeys, state, consistencyProofs = []) {
   if (!Array.isArray(sths) || sths.length === 0) {
     throw new Error("At least one mirror STH is required");
   }
   const observed = new Map();
+  const byLog = new Map();
   for (const sth of sths) {
     await verifySTH(sth, trustedKeys);
     const key = `${sth.log_id}#${sth.tree_size}`;
@@ -221,31 +318,64 @@ export async function verifyFederatedMirrors(sths, trustedKeys, state) {
       throw new Error(`Split-view detected for log "${sth.log_id}" at tree size ${sth.tree_size}`);
     }
     observed.set(key, normRoot);
+    if (!byLog.has(sth.log_id)) byLog.set(sth.log_id, []);
+    byLog.get(sth.log_id).push({ ...sth, root_hash: normRoot });
   }
-  if (state) {
-    const prevEntries = state.entries && typeof state.entries === "object" ? state.entries : {};
-    const staged = { ...prevEntries };
-    for (const sth of sths) {
-      const normRoot = String(sth.root_hash).trim().toLowerCase();
-      const prev = prevEntries[sth.log_id];
+
+  // Index and verify all supplied consistency proofs.
+  const proofMap = new Map();
+  for (const proof of Array.isArray(consistencyProofs) ? consistencyProofs : []) {
+    await verifyConsistencyProof(proof);
+    const pk = `${proof.first_size}:${String(proof.first_root).trim().toLowerCase()}->${proof.second_size}:${String(proof.second_root).trim().toLowerCase()}`;
+    proofMap.set(pk, true);
+  }
+
+  const prevEntries = state && state.entries && typeof state.entries === "object" ? state.entries : {};
+  const staged = { ...prevEntries };
+
+  for (const [logId, heads] of byLog.entries()) {
+    const prev = prevEntries[logId];
+    for (const sth of heads) {
       if (prev) {
         if (sth.tree_size < prev.tree_size) {
-          throw new Error(`Rollback detected for log "${sth.log_id}": got ${sth.tree_size} < highest ${prev.tree_size}`);
+          throw new Error(`Rollback detected for log "${logId}": got ${sth.tree_size} < highest ${prev.tree_size}`);
         }
-        if (sth.tree_size === prev.tree_size && normRoot !== String(prev.root_hash).toLowerCase()) {
-          throw new Error(`Conflicting root hash for log "${sth.log_id}" at tree size ${sth.tree_size}`);
+        if (sth.tree_size === prev.tree_size && sth.root_hash !== String(prev.root_hash).toLowerCase()) {
+          throw new Error(`Conflicting root hash for log "${logId}" at tree size ${sth.tree_size}`);
         }
-      }
-      const cur = staged[sth.log_id];
-      if (!cur || sth.tree_size > cur.tree_size) {
-        staged[sth.log_id] = {
-          tree_size: sth.tree_size,
-          root_hash: normRoot,
-          timestamp: sth.timestamp,
-          key_id: sth.key_id,
-        };
+        if (sth.tree_size > prev.tree_size) {
+          const pk = `${prev.tree_size}:${String(prev.root_hash).toLowerCase()}->${sth.tree_size}:${sth.root_hash}`;
+          if (!proofMap.has(pk)) {
+            throw new Error(`Missing consistency proof for log "${logId}" from ${prev.tree_size} to ${sth.tree_size}`);
+          }
+        }
       }
     }
+
+    // Also require consistency proofs between distinct tree sizes within the batch.
+    const uniqueSizes = [...new Map(heads.map((h) => [h.tree_size, h])).values()].sort((a, b) => a.tree_size - b.tree_size);
+    for (let i = 0; i < uniqueSizes.length - 1; i += 1) {
+      const a = uniqueSizes[i];
+      const b = uniqueSizes[i + 1];
+      const pk = `${a.tree_size}:${a.root_hash}->${b.tree_size}:${b.root_hash}`;
+      if (!proofMap.has(pk)) {
+        throw new Error(`Missing consistency proof for log "${logId}" from ${a.tree_size} to ${b.tree_size}`);
+      }
+    }
+
+    const highest = uniqueSizes[uniqueSizes.length - 1];
+    const cur = staged[logId];
+    if (!cur || highest.tree_size > cur.tree_size) {
+      staged[logId] = {
+        tree_size: highest.tree_size,
+        root_hash: highest.root_hash,
+        timestamp: highest.timestamp,
+        key_id: highest.key_id,
+      };
+    }
+  }
+
+  if (state) {
     state.entries = staged;
   }
   return true;
