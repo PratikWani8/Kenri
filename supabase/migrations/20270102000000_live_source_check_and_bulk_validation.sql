@@ -5,7 +5,7 @@ alter table public.workspace_live_programs
   drop constraint if exists workspace_live_programs_source_check,
   add constraint workspace_live_programs_source_check check (
     char_length(source) <= 800
-    and source ~ '^https://[[:alnum:]][[:alnum:].-]*\.[[:alpha:]]{2,}(/[^[:space:][:cntrl:]]*)?$'
+    and source ~ '^https://[[:alnum:]][[:alnum:].-]*\.[[:alpha:]]{2,}([/?#][^[:space:][:cntrl:]]*)?$'
   ) not valid;
 
 alter table public.workspace_live_programs
@@ -56,7 +56,7 @@ begin
         raise exception 'Item % field "%" must be a string', elem_index, req_field;
       end if;
       req_val := btrim(elem ->> req_field);
-      if req_val = '' then
+      if req_val !~ '[^[:space:]]' then
         raise exception 'Item % field "%" must not be empty', elem_index, req_field;
       end if;
     end loop;
