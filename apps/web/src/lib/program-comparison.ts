@@ -1,5 +1,24 @@
 import type { LiveProgram } from "./cloud-programs";
 
+export type Translator = (key: string) => string;
+
+const DEFAULT_STRINGS: Record<string, string> = {
+  "workspace.listing_unavailable": "Listing unavailable",
+  "workspace.untitled_program": "Untitled program",
+  "workspace.req_not_required": "Not required",
+  "workspace.req_type_bool": "Boolean (Yes/No)",
+  "workspace.req_type_money": "Money",
+  "workspace.req_type_money_currency": "Money ({currency})",
+  "workspace.req_type_int": "Number",
+  "workspace.req_type_date": "Date",
+  "workspace.req_type_criterion": "Criterion",
+  "workspace.req_range": "Range {min}–{max}",
+  "workspace.req_min": "Min {min}",
+  "workspace.req_max": "Max {max}",
+};
+
+const defaultTranslate: Translator = (key) => DEFAULT_STRINGS[key] ?? key;
+
 export type ComparableRequirementType = "bool" | "int" | "money" | "date" | "unknown";
 
 export interface ComparableRequirement {
@@ -80,11 +99,15 @@ function extractReviewDate(live?: LiveProgram): string | undefined {
  * Normalizes a saved program entry into a comparison-ready shape,
  * tolerating missing or incomplete metadata without throwing.
  */
-export function buildComparableProgram(key: string, live?: LiveProgram): ComparableProgram {
+export function buildComparableProgram(
+  key: string,
+  live?: LiveProgram,
+  t: Translator = defaultTranslate,
+): ComparableProgram {
   if (!live) {
     return {
       key,
-      title: "Listing unavailable",
+      title: t("workspace.listing_unavailable"),
       requirements: [],
       available: false,
     };
@@ -128,7 +151,7 @@ export function buildComparableProgram(key: string, live?: LiveProgram): Compara
 
   return {
     key,
-    title: live.title || "Untitled program",
+    title: live.title || t("workspace.untitled_program"),
     region: live.region || undefined,
     authority: live.authority || undefined,
     description: live.description || undefined,
@@ -149,21 +172,33 @@ function cellSignature(cell: ComparisonRequirementCell): string {
   });
 }
 
-export function formatRequirementCell(cell: ComparisonRequirementCell): string {
-  if (!cell.present) return "Not required";
+export function formatRequirementCell(
+  cell: ComparisonRequirementCell,
+  t: Translator = defaultTranslate,
+): string {
+  if (!cell.present) return t("workspace.req_not_required");
   const parts: string[] = [];
-  if (cell.type === "bool") parts.push("Boolean (Yes/No)");
-  else if (cell.type === "money") parts.push(cell.currency ? `Money (${cell.currency})` : "Money");
-  else if (cell.type === "int") parts.push("Number");
-  else if (cell.type === "date") parts.push("Date");
-  else parts.push("Criterion");
+  if (cell.type === "bool") parts.push(t("workspace.req_type_bool"));
+  else if (cell.type === "money") {
+    parts.push(
+      cell.currency
+        ? t("workspace.req_type_money_currency").replace("{currency}", cell.currency)
+        : t("workspace.req_type_money"),
+    );
+  } else if (cell.type === "int") parts.push(t("workspace.req_type_int"));
+  else if (cell.type === "date") parts.push(t("workspace.req_type_date"));
+  else parts.push(t("workspace.req_type_criterion"));
 
   if (cell.min !== undefined && cell.max !== undefined) {
-    parts.push(`Range ${cell.min}–${cell.max}`);
+    parts.push(
+      t("workspace.req_range")
+        .replace("{min}", String(cell.min))
+        .replace("{max}", String(cell.max)),
+    );
   } else if (cell.min !== undefined) {
-    parts.push(`Min ${cell.min}`);
+    parts.push(t("workspace.req_min").replace("{min}", String(cell.min)));
   } else if (cell.max !== undefined) {
-    parts.push(`Max ${cell.max}`);
+    parts.push(t("workspace.req_max").replace("{max}", String(cell.max)));
   }
   return parts.join(" · ");
 }

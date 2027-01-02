@@ -36,11 +36,11 @@ function createStorage() {
   };
 }
 
-function setWindow(value, callback) {
+async function setWindow(value, callback) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value });
   try {
-    callback();
+    return await callback();
   } finally {
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else delete globalThis.window;
@@ -400,7 +400,7 @@ test('catalog cache helpers tolerate blocked localStorage and quota errors', () 
   });
 });
 
-test('clearCatalogCache removes only kenri:catalog:v1:* keys and preserves kenri:locale', () => {
+test('clearCatalogCache removes only kenri:catalog:v1:* keys and preserves kenri:locale', async () => {
   const storage = createStorage();
   storage.setItem('kenri:locale', 'hi');
   storage.setItem('other:setting', 'keep');
@@ -414,16 +414,20 @@ test('clearCatalogCache removes only kenri:catalog:v1:* keys and preserves kenri
   }));
 
   const deletedCaches = [];
+  let deleteSettled = false;
   const caches = {
     async delete(name) {
+      await Promise.resolve();
       deletedCaches.push(name);
+      deleteSettled = true;
       return true;
     },
   };
 
-  setWindow({ localStorage: storage, caches }, () => {
-    const result = clearCatalogCache();
+  await setWindow({ localStorage: storage, caches }, async () => {
+    const result = await clearCatalogCache();
     assert.deepEqual(result, { removed: 2, cleared: true });
+    assert.equal(deleteSettled, true);
   });
 
   assert.equal(storage.getItem('kenri:locale'), 'hi');
@@ -433,7 +437,7 @@ test('clearCatalogCache removes only kenri:catalog:v1:* keys and preserves kenri
   assert.deepEqual(deletedCaches, ['kenri-catalog-v2']);
 });
 
-test('clearCatalogCache tolerates blocked localStorage and CacheStorage', () => {
+test('clearCatalogCache tolerates blocked localStorage and CacheStorage', async () => {
   const throwingWindow = {};
   Object.defineProperty(throwingWindow, 'localStorage', {
     get() {
@@ -446,10 +450,24 @@ test('clearCatalogCache tolerates blocked localStorage and CacheStorage', () => 
     },
   });
 
-  setWindow(throwingWindow, () => {
-    assert.doesNotThrow(() =>
-      assert.deepEqual(clearCatalogCache(), { removed: 0, cleared: false }),
+  await setWindow(throwingWindow, async () => {
+    await assert.doesNotReject(async () =>
+      assert.deepEqual(await clearCatalogCache(), { removed: 0, cleared: false }),
     );
+  });
+
+  const rejectingStorage = createStorage();
+  const rejectingWindow = {
+    localStorage: rejectingStorage,
+    caches: {
+      delete() {
+        return Promise.reject(new DOMException('Cache blocked', 'SecurityError'));
+      },
+    },
+  };
+
+  await setWindow(rejectingWindow, async () => {
+    assert.deepEqual(await clearCatalogCache(), { removed: 0, cleared: true });
   });
 });
 

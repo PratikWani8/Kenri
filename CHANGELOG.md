@@ -6,6 +6,7 @@ Significant user-facing changes belong here. Release entries should use the rele
 
 ### Fixed
 
+- Membership checks keep evaluating list elements after missing values and support typed Go slices and arrays (#611).
 - API: the rate limiter reads `X-Forwarded-For` from right to left, so a client can no longer get a fresh limit by sending fake addresses. `TRUSTED_PROXY_CIDRS` must now list every proxy in front of the API; otherwise everyone behind an unlisted proxy shares one limit (#648).
 - The life-event screener asks for an income currency and only compares income with programs in that currency; other programs treat income as unanswered (#402).
 - `sum()` accepts fractional `json.Number` and `float64` values inside list members and adds them exactly as `Decimal`; non-numeric values are still rejected (#414).

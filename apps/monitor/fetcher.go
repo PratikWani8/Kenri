@@ -92,10 +92,16 @@ type validatorEntry struct {
 }
 
 // NewFetcher builds a Fetcher with DNS/IP SSRF protections on both initial and redirect hops.
+// Blank allowlist entries are skipped, so a trailing comma in a configured allowlist
+// cannot insert an empty host that a hostname-less URL would match.
 func NewFetcher(allowedHosts []string) *Fetcher {
 	allow := make(map[string]bool, len(allowedHosts))
 	for _, h := range allowedHosts {
-		allow[strings.ToLower(strings.TrimSpace(h))] = true
+		host := strings.ToLower(strings.TrimSpace(h))
+		if host == "" {
+			continue
+		}
+		allow[host] = true
 	}
 	f := &Fetcher{
 		AllowedHosts:   allow,
@@ -202,10 +208,16 @@ func (f *Fetcher) validateURL(u *url.URL) error {
 		return fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return fmt.Errorf("URL has no host")
+	}
 	if !f.AllowedHosts[host] {
 		return fmt.Errorf("host %q not in allowlist", host)
 	}
-	if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
+	// netip.ParseAddr also parses zone-scoped literals such as fe80::1%eth0,
+	// which net.ParseIP rejects with nil, so the blocked-IP guard cannot be
+	// skipped by putting a zone on an allowlisted literal.
+	if addr, err := netip.ParseAddr(host); err == nil && isBlockedIP(net.IP(addr.Unmap().AsSlice())) {
 		return fmt.Errorf("blocked IP literal %s", host)
 	}
 	return nil

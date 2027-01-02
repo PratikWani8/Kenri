@@ -709,6 +709,12 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 			return
 		}
 
+		if strings.ContainsAny(schemeID, `/\`) || strings.Contains(schemeID, "..") || strings.ContainsRune(schemeID, '\x00') ||
+			strings.ContainsAny(version, `/\`) || strings.Contains(version, "..") || strings.ContainsRune(version, '\x00') {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_packet_request", "invalid scheme_id or version")
+			return
+		}
+
 		inputs := req.Inputs
 		if inputs == nil {
 			inputs = engine.Inputs{}

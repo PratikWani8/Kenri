@@ -242,4 +242,19 @@ test("all five locale dictionaries have complete non-empty parity and citizen UI
     const src = fs.readFileSync(file, "utf8");
     assert.match(src, /useI18n\(/, `${file} should call useI18n()`);
   }
+
+  const catalogSrc = fs.readFileSync("apps/web/src/app/catalog.tsx", "utf8");
+  const popularKeys = [
+    "catalog.popular_income_savings",
+    "catalog.popular_health",
+    "catalog.popular_housing",
+    "catalog.popular_education",
+    "catalog.popular_families",
+  ];
+  for (const key of popularKeys) {
+    assert.match(catalogSrc, new RegExp(key.replace(".", "\\.")), `catalog.tsx should use ${key}`);
+    for (const locale of SUPPORTED_LOCALES) {
+      assert.ok(LOCALE_DICTIONARIES[locale][key]?.trim().length > 0, `${locale} missing ${key}`);
+    }
+  }
 });

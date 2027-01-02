@@ -1,0 +1,69 @@
+{
+  "version": "1.0.0",
+  "rulepack": {
+    "schema_version": 1,
+    "id": "in.example.k3-membership",
+    "version": "0.1.0",
+    "status": "draft",
+    "jurisdiction": "IN",
+    "authority": "Example Standards Board (synthetic)",
+    "effective": { "from": "2026-01-01" },
+    "inputs": [
+      { "id": "case", "type": "string" },
+      { "id": "items", "type": "list" },
+      { "id": "missing_one", "type": "string" },
+      { "id": "missing_two", "type": "string" }
+    ],
+    "criteria": [
+      {
+        "id": "membership",
+        "kind": "require",
+        "when": "(case == \"match\" and (\"a\" in [missing_one, \"a\"])) or (case == \"both\" and (\"a\" in [missing_one, missing_two])) or (case == \"none\" and (\"a\" in [\"b\"])) or (case == \"list\" and (\"a\" in items))",
+        "source": "spec",
+        "clause": "1"
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "name": "membership_match_beside_missing_value_is_eligible",
+      "scheme_id": "in.example.k3-membership",
+      "as_of": "2026-06-01",
+      "inputs": { "case": "match" },
+      "expected_outcome": "eligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "2150c2d6367bad1beb7d7dd52a250118eb515c9bd62247f7a276be39e613e4af",
+      "expected_decision_digest": "546dcf87c98e2961b26411caef38c324f74db8b17f05c7c71849822b90c814eb"
+    },
+    {
+      "name": "membership_reports_both_unknown_items",
+      "scheme_id": "in.example.k3-membership",
+      "as_of": "2026-06-01",
+      "inputs": { "case": "both" },
+      "expected_outcome": "needs_info",
+      "expected_missing_inputs": ["missing_one", "missing_two"],
+      "expected_rulepack_digest": "2150c2d6367bad1beb7d7dd52a250118eb515c9bd62247f7a276be39e613e4af",
+      "expected_decision_digest": "25aa71023aa94a90e853a8824be0e380de7a5f881c76525c218bdd20267ca46a"
+    },
+    {
+      "name": "membership_without_match_or_unknown_is_ineligible",
+      "scheme_id": "in.example.k3-membership",
+      "as_of": "2026-06-01",
+      "inputs": { "case": "none" },
+      "expected_outcome": "ineligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "2150c2d6367bad1beb7d7dd52a250118eb515c9bd62247f7a276be39e613e4af",
+      "expected_decision_digest": "11d26ac74e360c2cd1ea619fc826fef08a5de19b569f4fdc134e1830c0633f3c"
+    },
+    {
+      "name": "membership_reads_list_input",
+      "scheme_id": "in.example.k3-membership",
+      "as_of": "2026-06-01",
+      "inputs": { "case": "list", "items": ["b", "a"] },
+      "expected_outcome": "eligible",
+      "expected_missing_inputs": [],
+      "expected_rulepack_digest": "2150c2d6367bad1beb7d7dd52a250118eb515c9bd62247f7a276be39e613e4af",
+      "expected_decision_digest": "bd6990711397e926f65f1f89cd7c81680e4c322a2f233ae27ceda2a0947e1c85"
+    }
+  ]
+}

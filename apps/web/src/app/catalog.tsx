@@ -37,7 +37,13 @@ import {
 } from "../lib/regional-bundle";
 import { listRegionalBundles } from "../lib/vault-idb";
 
-const popular = ["Income & savings", "Health", "Housing", "Education", "Families"];
+const popular = [
+  { value: "Income & savings", labelKey: "catalog.popular_income_savings" },
+  { value: "Health", labelKey: "catalog.popular_health" },
+  { value: "Housing", labelKey: "catalog.popular_housing" },
+  { value: "Education", labelKey: "catalog.popular_education" },
+  { value: "Families", labelKey: "catalog.popular_families" },
+] as const;
 const pageSize = 9;
 
 interface Filters {
@@ -400,9 +406,11 @@ setFacets(page.facets);
           <button
             className="text-button"
             type="button"
-            onClick={() => {
-              cacheGeneration.current += 1;
-              const { removed, cleared } = clearCatalogCache();
+            onClick={async () => {
+              const generation = cacheGeneration.current + 1;
+              cacheGeneration.current = generation;
+              const { removed, cleared } = await clearCatalogCache();
+              if (cacheGeneration.current !== generation) return;
               if (!cleared) {
                 setCacheNotice(t("catalog.cache_clear_failed"));
               } else if (removed > 0) {
@@ -461,8 +469,15 @@ setFacets(page.facets);
           </div>
         )}
         <div className="popular" role="group" aria-label={t("catalog.popular_label")}>
-          {popular.map((name) => (
-            <button key={name} type="button" aria-pressed={category === name} onClick={() => change({ ...filters, category: category === name ? "" : name })}>{name}</button>
+          {popular.map(({ value, labelKey }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={category === value}
+              onClick={() => change({ ...filters, category: category === value ? "" : value })}
+            >
+              {t(labelKey)}
+            </button>
           ))}
         </div>
         <p className="result-count" role="status">

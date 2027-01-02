@@ -2,12 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const root = fileURLToPath(new URL("../", import.meta.url));
-const files = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard", "--", "*.md"], {
-  cwd: root,
-  encoding: "utf8",
-}).split("\0").filter(Boolean);
+import { isDirectRun } from "./is-direct-run.mjs";
 
 function stripFencedCode(markdown) {
   const lines = markdown.replace(/^\uFEFF/, "").split(/\r?\n/);
@@ -216,13 +211,10 @@ function addHeadingAnchor(rawHeading, anchors, counts) {
   anchors.add(candidate);
 }
 
-const anchorCache = new Map();
-
-function getAnchors(filePath) {
-  if (anchorCache.has(filePath)) return anchorCache.get(filePath);
+export function extractAnchors(source) {
   const anchors = new Set();
   const counts = new Map();
-  const markdown = stripHtmlComments(stripFencedCode(readFileSync(filePath, "utf8")));
+  const markdown = stripHtmlComments(stripFencedCode(source));
   const lines = markdown.split("\n");
 
   let startLine = 0;
@@ -257,48 +249,74 @@ function getAnchors(filePath) {
     }
   }
 
-  anchorCache.set(filePath, anchors);
   return anchors;
 }
 
-let errors = 0;
-for (const file of new Set(files)) {
-  const absolute = resolve(root, file);
-  if (!existsSync(absolute)) continue; // A tracked file may be deleted in the working tree.
-  const markdown = stripInlineCode(stripFencedCode(readFileSync(absolute, "utf8")));
+export function extractLocalLinks(source) {
+  const markdown = stripInlineCode(stripFencedCode(source));
   const targets = [
     ...markdown.matchAll(/\]\((<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\)/g),
     ...markdown.matchAll(/^\[[^\]]+\]:\s+(<[^>]+>|[^\s]+)/gm),
   ];
+  const links = [];
   for (const [, target] of targets) {
     const url = target.replace(/^<|>$/g, "");
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(url)) continue;
+    links.push(url);
+  }
+  return links;
+}
 
-    const hashIndex = url.indexOf("#");
-    const beforeHash = hashIndex === -1 ? url : url.slice(0, hashIndex);
-    const rawFragment = hashIndex === -1 ? "" : url.slice(hashIndex + 1);
-    const rawPath = beforeHash.split("?")[0];
+function main() {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const files = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard", "--", "*.md"], {
+    cwd: root,
+    encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  const anchorCache = new Map();
 
-    const targetFile = rawPath ? resolve(dirname(absolute), decodeURIComponent(rawPath)) : absolute;
-    if (!existsSync(targetFile)) {
-      console.error(`${file}: missing linked path ${url}`);
-      errors += 1;
-      continue;
+  function getAnchors(filePath) {
+    if (!anchorCache.has(filePath)) {
+      anchorCache.set(filePath, extractAnchors(readFileSync(filePath, "utf8")));
     }
+    return anchorCache.get(filePath);
+  }
 
-    if (rawFragment && statSync(targetFile).isFile() && /\.(?:md|mdx)$/i.test(extname(targetFile))) {
-      let fragment;
-      try {
-        fragment = decodeURIComponent(rawFragment).trim().toLowerCase();
-      } catch {
-        fragment = rawFragment.trim().toLowerCase();
-      }
-      if (fragment && !getAnchors(targetFile).has(fragment)) {
-        console.error(`${file}: missing heading anchor #${rawFragment} in ${url}`);
+  let errors = 0;
+  for (const file of new Set(files)) {
+    const absolute = resolve(root, file);
+    if (!existsSync(absolute)) continue; // A tracked file may be deleted in the working tree.
+    for (const url of extractLocalLinks(readFileSync(absolute, "utf8"))) {
+      const hashIndex = url.indexOf("#");
+      const beforeHash = hashIndex === -1 ? url : url.slice(0, hashIndex);
+      const rawFragment = hashIndex === -1 ? "" : url.slice(hashIndex + 1);
+      const rawPath = beforeHash.split("?")[0];
+
+      const targetFile = rawPath ? resolve(dirname(absolute), decodeURIComponent(rawPath)) : absolute;
+      if (!existsSync(targetFile)) {
+        console.error(`${file}: missing linked path ${url}`);
         errors += 1;
+        continue;
+      }
+
+      if (rawFragment && statSync(targetFile).isFile() && /\.(?:md|mdx)$/i.test(extname(targetFile))) {
+        let fragment;
+        try {
+          fragment = decodeURIComponent(rawFragment).trim().toLowerCase();
+        } catch {
+          fragment = rawFragment.trim().toLowerCase();
+        }
+        if (fragment && !getAnchors(targetFile).has(fragment)) {
+          console.error(`${file}: missing heading anchor #${rawFragment} in ${url}`);
+          errors += 1;
+        }
       }
     }
   }
+  if (errors) process.exitCode = 1;
+  else console.log(`Relative Markdown paths and anchors checked across ${new Set(files).size} files`);
 }
-if (errors) process.exitCode = 1;
-else console.log(`Relative Markdown paths and anchors checked across ${new Set(files).size} files`);
+
+if (isDirectRun(import.meta.url)) {
+  main();
+}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -15,6 +16,7 @@ type k3Val struct {
 	known bool
 	val   any
 	deps  map[string]struct{}
+	items []k3Val // evaluated elements for a list that contains unknown values
 }
 
 func unknownVal(deps ...map[string]struct{}) k3Val {
@@ -90,19 +92,33 @@ func (c *evalCtx) eval(n *exprNode) (k3Val, error) {
 		return unknownVal(map[string]struct{}{name: {}}), nil
 	case nodeList:
 		out := make([]any, 0, len(n.args))
+		items := make([]k3Val, 0, len(n.args))
 		used := make(map[string]struct{})
+		missing := make(map[string]struct{})
+		partial := false
 		for _, a := range n.args {
 			v, err := c.eval(a)
 			if err != nil {
 				return k3Val{}, err
 			}
 			if !v.known {
-				return unknownVal(v.deps), nil
+				partial = true
+				for k := range v.deps {
+					missing[k] = struct{}{}
+				}
+				items = append(items, v)
+				continue
 			}
 			for k := range v.deps {
 				used[k] = struct{}{}
 			}
 			out = append(out, v.val)
+			items = append(items, v)
+		}
+		if partial {
+			v := unknownVal(missing)
+			v.items = items
+			return v, nil
 		}
 		return knownVal(out, used), nil
 	case nodeUnary:
@@ -180,10 +196,10 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			if lv.known {
 				return knownVal(rb, lv.deps, rv.deps), nil
 			}
-			return lv, nil
+			return unknownVal(lv.deps), nil
 		}
 		if lv.known {
-			return rv, nil
+			return unknownVal(rv.deps), nil
 		}
 		return unknownVal(lv.deps, rv.deps), nil
 	}
@@ -195,6 +211,9 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 	rv, err := c.eval(n.right)
 	if err != nil {
 		return k3Val{}, err
+	}
+	if n.op == "in" {
+		return evalMembership(lv, rv)
 	}
 	if !lv.known || !rv.known {
 		missing := make(map[string]struct{})
@@ -284,36 +303,128 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 			return k3Val{}, fmt.Errorf("cannot compare values with %s", n.op)
 		}
 		return knownVal(evalComparisonOp(n.op, cmp), lv.deps, rv.deps), nil
-	case "in":
-		items, ok := rv.val.([]any)
+	}
+	return k3Val{}, fmt.Errorf("unsupported operator %s", n.op)
+}
+
+func evalMembership(left, right k3Val) (k3Val, error) {
+	items := right.items
+	if right.known {
+		var ok bool
+		items, ok = membershipItems(right.val)
 		if !ok {
 			return k3Val{}, fmt.Errorf("right side of 'in' must be a list")
 		}
-		for _, it := range items {
-			if am, aok := lv.val.(Money); aok {
-				bm, bok := it.(Money)
-				if !bok {
-					return k3Val{}, fmt.Errorf("cannot compare money with non-money using in")
-				}
-				cmp, err := CompareMoney(am, bm)
-				if err != nil {
-					return k3Val{}, err
-				}
-				if cmp == 0 {
-					return knownVal(true, lv.deps, rv.deps), nil
-				}
+	} else if len(items) == 0 {
+		// A missing list variable remains unknown. A literal/derived empty
+		// list is known, and is handled by the branch above.
+		return unknownVal(left.deps, right.deps), nil
+	}
+
+	knownDeps := make(map[string]struct{})
+	unknownDeps := make(map[string]struct{})
+	hasUnknown := false
+	for _, item := range items {
+		deps := knownDeps
+		if !item.known {
+			hasUnknown = true
+			deps = unknownDeps
+		}
+		for dep := range item.deps {
+			deps[dep] = struct{}{}
+		}
+	}
+	if !left.known && right.known && len(items) == 0 {
+		return knownVal(false, right.deps), nil
+	}
+	if left.known {
+		for _, item := range items {
+			if !item.known {
 				continue
 			}
-			if _, bok := it.(Money); bok {
-				return k3Val{}, fmt.Errorf("cannot compare non-money with money using in")
+			matched, err := membershipEqual(left.val, item.val)
+			if err != nil {
+				return k3Val{}, err
 			}
-			if cmp, ok := compareValues(lv.val, it); ok && cmp == 0 {
-				return knownVal(true, lv.deps, rv.deps), nil
+			if matched {
+				if right.known {
+					return knownVal(true, left.deps, right.deps), nil
+				}
+				return knownVal(true, left.deps, knownDeps), nil
 			}
 		}
-		return knownVal(false, lv.deps, rv.deps), nil
 	}
-	return k3Val{}, fmt.Errorf("unsupported operator %s", n.op)
+	if !left.known || hasUnknown {
+		return unknownVal(left.deps, unknownDeps), nil
+	}
+	return knownVal(false, left.deps, right.deps), nil
+}
+
+func membershipEqual(left, right any) (bool, error) {
+	if am, ok := asMoney(left); ok {
+		bm, bok := asMoney(right)
+		if !bok {
+			return false, fmt.Errorf("cannot compare money with non-money using in")
+		}
+		cmp, err := CompareMoney(am, bm)
+		return cmp == 0, err
+	}
+	if _, ok := asMoney(right); ok {
+		return false, fmt.Errorf("cannot compare non-money with money using in")
+	}
+	cmp, ok := compareValues(left, right)
+	return ok && cmp == 0, nil
+}
+
+func membershipItems(value any) ([]k3Val, bool) {
+	if items, ok := value.([]any); ok {
+		out := make([]k3Val, len(items))
+		for i, item := range items {
+			out[i] = knownVal(item)
+		}
+		return out, true
+	}
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) {
+		return nil, false
+	}
+	out := make([]k3Val, rv.Len())
+	for i := range out {
+		v, ok := membershipScalar(rv.Index(i))
+		if !ok {
+			v = rv.Index(i).Interface()
+		}
+		out[i] = knownVal(v)
+	}
+	return out, true
+}
+
+func membershipScalar(v reflect.Value) (any, bool) {
+	if number, ok := v.Interface().(json.Number); ok {
+		return number, true
+	}
+	switch v.Kind() {
+	case reflect.String:
+		return v.String(), true
+	case reflect.Bool:
+		return v.Bool(), true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int(), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		u := v.Uint()
+		if u > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(u), true
+	case reflect.Float32:
+		s := strconv.FormatFloat(v.Float(), 'g', -1, 32)
+		f, err := strconv.ParseFloat(s, 64)
+		return f, err == nil
+	case reflect.Float64:
+		return v.Float(), true
+	default:
+		return nil, false
+	}
 }
 
 func (c *evalCtx) evalCall(n *exprNode) (k3Val, error) {

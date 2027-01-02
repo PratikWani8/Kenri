@@ -118,7 +118,7 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
 
   const comparedPrograms = selectedForCompare.map((key) => {
     const entry = directory.find((program) => program.key === key);
-    return buildComparableProgram(key, entry?.live);
+    return buildComparableProgram(key, entry?.live, t);
   });
   const comparison = comparePrograms(comparedPrograms);
 
@@ -266,7 +266,7 @@ export function WorkspaceAccount({ client, displayName, refresh, onProfileSaved,
                       </th>
                       {row.values.map((cell, index) => (
                         <td key={`${row.id}-${comparison.programs[index].key}`}>
-                          {formatRequirementCell(cell)}
+                          {formatRequirementCell(cell, t)}
                         </td>
                       ))}
                     </tr>

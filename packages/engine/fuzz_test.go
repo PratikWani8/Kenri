@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +14,10 @@ func FuzzParseExpr(f *testing.F) {
 		"years_between(dob, as_of) >= 18",
 		"(((",
 		"",
+		strings.Repeat("not ", 200) + "true",
+		strings.Repeat("(", 100) + "1" + strings.Repeat(")", 100),
+		strings.Repeat("-", 100) + "1",
+		strings.Repeat("not (-[f(", 20) + "1" + strings.Repeat(")])", 20),
 	}
 	for _, s := range seeds {
 		f.Add(s)

@@ -76,6 +76,8 @@ Eligibility dependencies must be acyclic. Catalog lint checks co-effective versi
 
 Kleene three-valued evaluation preserves unknowns until a known fact settles the expression. For `false and Unknown`, false settles it. For `true or Unknown`, true settles it. For `false or Unknown`, the missing answer still matters. When the outcome is `needs_info`, the engine returns unresolved input IDs in `missing_inputs`.
 
+Membership is decided by any known matching list item, even when other list items are unknown; otherwise unknown list items keep the result unresolved.
+
 ## Decision and reproducibility
 
 A decision includes scheme ID, version, effective query date, condition results and applicable verification items. Criterion results carry their source ID and clause. The evaluator creates digests from the evaluated pack, input map, date and outcome. A bundle decision digest also covers the final missing inputs and evaluated relationships, including offset notes. Treat a decision digest as an integrity and comparison value, since it derives from user inputs. It does not attest to official approval or policy correctness.

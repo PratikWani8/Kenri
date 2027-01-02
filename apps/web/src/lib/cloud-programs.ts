@@ -388,7 +388,7 @@ export interface ClearCatalogCacheResult {
  * and requests deletion of the `kenri-catalog-v2` CacheStorage bucket while
  * preserving unrelated keys such as `kenri:locale`.
  */
-export function clearCatalogCache(): ClearCatalogCacheResult {
+export async function clearCatalogCache(): Promise<ClearCatalogCacheResult> {
   if (typeof window === "undefined") return { removed: 0, cleared: false };
 
   let removed = 0;
@@ -413,7 +413,7 @@ export function clearCatalogCache(): ClearCatalogCacheResult {
 
   try {
     if (window.caches && typeof window.caches.delete === "function") {
-      void window.caches.delete(CATALOG_CACHE_STORAGE_NAME).catch(() => {});
+      await window.caches.delete(CATALOG_CACHE_STORAGE_NAME);
     }
   } catch {
     // CacheStorage may be blocked in restricted browsing contexts.

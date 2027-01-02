@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -1114,6 +1116,56 @@ func TestPacketWorkerStatusAndVersion(t *testing.T) {
 		mux.ServeHTTP(rec, packetRequestJSON(body))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("forwards distinct published versions for multi-version template resolution", func(t *testing.T) {
+		catalogDir := t.TempDir()
+		schemeDir := filepath.Join(catalogDir, "in", "example", "multi")
+		if err := os.MkdirAll(schemeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		schemeMeta := "id: in.example.multi\njurisdiction: IN\nauthority: Example\nnames:\n  en: Example Multi\ncategories:\n  - scholarship\n"
+		if err := os.WriteFile(filepath.Join(schemeDir, "scheme.yaml"), []byte(schemeMeta), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []string{"0.1.0", "0.2.0"} {
+			rp := "schema_version: 1\nid: in.example.multi\nversion: " + v + "\nstatus: active\njurisdiction: IN\nauthority: Example\neffective:\n  from: 2026-01-01\ninputs: []\ncriteria: []\n"
+			if err := os.WriteFile(filepath.Join(schemeDir, v+".yaml"), []byte(rp), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var seenVersions []string
+		worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("worker request is not JSON: %v", err)
+			}
+			ver, _ := payload["version"].(string)
+			tpl, _ := payload["template"].(string)
+			if tpl != "in.example.multi.json" {
+				t.Errorf("expected template in.example.multi.json, got %q", tpl)
+			}
+			seenVersions = append(seenVersions, ver)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"scheme_id":"in.example.multi","version":"` + ver + `","fields":{}}`))
+		}))
+		defer worker.Close()
+
+		mux := NewMuxWithConfig(APIConfig{
+			CatalogRoot: catalogDir,
+			Worker:      PacketWorkerConfig{URL: worker.URL, AuthToken: secret, SendVersion: true},
+		})
+		for _, v := range []string{"0.1.0", "0.2.0"} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, packetRequestJSON(`{"scheme_id":"in.example.multi","version":"`+v+`","as_of":"2026-06-01","consent":true,"inputs":{}}`))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("version %s: got %d: %s", v, rec.Code, rec.Body.String())
+			}
+		}
+		if len(seenVersions) != 2 || seenVersions[0] != "0.1.0" || seenVersions[1] != "0.2.0" {
+			t.Fatalf("expected forwarded versions [0.1.0 0.2.0], got %v", seenVersions)
 		}
 	})
 }

@@ -623,11 +623,15 @@ func TestBuildTemplateIndexSymlinkJail(t *testing.T) {
 
 func TestBuildTemplateIndexRejectsMalformedTemplates(t *testing.T) {
 	cases := map[string]string{
-		"missing scheme_id": `{"version":"1.0.0","fields":{"a":{"from":"a"}}}`,
-		"blank scheme_id":   `{"scheme_id":"  ","version":"1.0.0","fields":{"a":{"from":"a"}}}`,
-		"missing version":   `{"scheme_id":"s1","fields":{"a":{"from":"a"}}}`,
-		"empty field from":  `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":""}}}`,
-		"missing fields":    `{"scheme_id":"s1","version":"1.0.0"}`,
+		"missing scheme_id":     `{"version":"1.0.0","fields":{"a":{"from":"a"}}}`,
+		"blank scheme_id":       `{"scheme_id":"  ","version":"1.0.0","fields":{"a":{"from":"a"}}}`,
+		"missing version":       `{"scheme_id":"s1","fields":{"a":{"from":"a"}}}`,
+		"empty field from":      `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":""}}}`,
+		"missing fields":        `{"scheme_id":"s1","version":"1.0.0"}`,
+		"unknown top-level key": `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":"a"}},"extra":true}`,
+		"unknown field key":     `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":"a","requried":true}}}`,
+		"trailing object":       `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":"a"}}}{}`,
+		"trailing garbage":      `{"scheme_id":"s1","version":"1.0.0","fields":{"a":{"from":"a"}}} nope`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -967,5 +971,100 @@ func TestRenderRejectsVersionMismatch(t *testing.T) {
 	// No version means "whatever the template is", which is what the CLI does.
 	if rec := post(`{"template":"sample.json","data":{"dob":"2005-01-15"}}`); rec.Code != http.StatusOK {
 		t.Fatalf("no version: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRenderVersionedTemplateLookupPrecedenceFallbackAndJail(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	// Fallback base template (0.3.0)
+	writeFile(t, filepath.Join(root, "in.example.merit-scholarship.json"), `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.3.0",
+		"fields": { "base": { "from": "dob", "required": true } }
+	}`)
+	// Nested versioned template (<scheme>/<version>.json -> 0.2.0)
+	writeFile(t, filepath.Join(root, "in.example.merit-scholarship", "0.2.0.json"), `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.2.0",
+		"fields": { "v2_field": { "from": "dob", "required": true } }
+	}`)
+	// Both @ and / exist for 0.1.0 -> @ takes precedence
+	writeFile(t, filepath.Join(root, "in.example.merit-scholarship@0.1.0.json"), `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.1.0",
+		"fields": { "v1_at": { "from": "dob", "required": true } }
+	}`)
+	writeFile(t, filepath.Join(root, "in.example.merit-scholarship", "0.1.0.json"), `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.1.0",
+		"fields": { "v1_dir": { "from": "dob", "required": true } }
+	}`)
+	// Versioned file whose internal version disagrees with requested version -> 409
+	writeFile(t, filepath.Join(root, "in.example.merit-scholarship@0.4.0.json"), `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.9.9",
+		"fields": { "bad": { "from": "dob", "required": true } }
+	}`)
+	// Symlink escape on versioned candidate must never fall back to base template
+	outsideFile := filepath.Join(outside, "evil.json")
+	writeFile(t, outsideFile, `{
+		"scheme_id": "in.example.merit-scholarship",
+		"version": "0.5.0",
+		"fields": { "evil": { "from": "dob", "required": true } }
+	}`)
+	trySymlink(t, outsideFile, filepath.Join(root, "in.example.merit-scholarship@0.5.0.json"))
+
+	mux := NewMux(root, testWorkerToken)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/render", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testWorkerToken)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. 0.1.0 uses @0.1.0.json over /0.1.0.json and base .json
+	r1 := post(`{"template":"in.example.merit-scholarship.json","version":"0.1.0","data":{"dob":"2005-01-15"}}`)
+	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), `"v1_at"`) || !strings.Contains(r1.Body.String(), `"in.example.merit-scholarship@0.1.0.json"`) {
+		t.Fatalf("expected @0.1.0.json match, got %d: %s", r1.Code, r1.Body.String())
+	}
+
+	// 2. 0.2.0 uses <scheme>/0.2.0.json
+	r2 := post(`{"template":"in.example.merit-scholarship.json","version":"0.2.0","data":{"dob":"2005-01-15"}}`)
+	if r2.Code != http.StatusOK || !strings.Contains(r2.Body.String(), `"v2_field"`) || !strings.Contains(r2.Body.String(), `"in.example.merit-scholarship/0.2.0.json"`) {
+		t.Fatalf("expected /0.2.0.json match, got %d: %s", r2.Code, r2.Body.String())
+	}
+
+	// 3. 0.3.0 falls back to base <scheme>.json
+	r3 := post(`{"template":"in.example.merit-scholarship.json","version":"0.3.0","data":{"dob":"2005-01-15"}}`)
+	if r3.Code != http.StatusOK || !strings.Contains(r3.Body.String(), `"base"`) {
+		t.Fatalf("expected fallback base .json match, got %d: %s", r3.Code, r3.Body.String())
+	}
+
+	// 4. 0.4.0 returns 409 version_mismatch instead of falling back when internal version disagrees
+	r4 := post(`{"template":"in.example.merit-scholarship.json","version":"0.4.0","data":{"dob":"2005-01-15"}}`)
+	if r4.Code != http.StatusConflict || !strings.Contains(r4.Body.String(), "version_mismatch") {
+		t.Fatalf("expected 409 version_mismatch, got %d: %s", r4.Code, r4.Body.String())
+	}
+
+	// 5. Fallback version mismatch returns 409
+	rMissing := post(`{"template":"in.example.merit-scholarship.json","version":"0.6.0","data":{"dob":"2005-01-15"}}`)
+	if rMissing.Code != http.StatusConflict || !strings.Contains(rMissing.Body.String(), "version_mismatch") {
+		t.Fatalf("expected 409 version_mismatch on base fallback, got %d: %s", rMissing.Code, rMissing.Body.String())
+	}
+
+	// 6. Symlink escaping candidate fails with 400 invalid_template (never falls back to base .json)
+	rSym := post(`{"template":"in.example.merit-scholarship.json","version":"0.5.0","data":{"dob":"2005-01-15"}}`)
+	if rSym.Code != http.StatusBadRequest || !strings.Contains(rSym.Body.String(), "invalid_template") {
+		t.Fatalf("expected 400 invalid_template for symlink escape, got %d: %s", rSym.Code, rSym.Body.String())
+	}
+
+	// 7. Traversal version rejects with 400
+	rTrav := post(`{"template":"in.example.merit-scholarship.json","version":"../0.1.0","data":{"dob":"2005-01-15"}}`)
+	if rTrav.Code != http.StatusBadRequest || !strings.Contains(rTrav.Body.String(), "invalid_template") {
+		t.Fatalf("expected 400 invalid_template for traversal version, got %d: %s", rTrav.Code, rTrav.Body.String())
 	}
 }

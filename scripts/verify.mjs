@@ -67,6 +67,8 @@ try {
     "packages/consent/sdjwt.test.mjs", "packages/packet/packet.test.mjs",
     "packages/sdk-ts/sdk.test.mjs", ".github/scripts/wocs-guard.test.js",
     ".github/scripts/workflows.test.js", "scripts/workspace-rpc-contract.test.mjs",
+    "scripts/cli-imports.test.mjs", "scripts/check-doc-links.test.mjs",
+    "scripts/check-i18n.test.mjs", "scripts/build-web-assets.test.mjs",
   ]);
   run(process.platform === "win32" ? "python" : "python3", [
     "-m", "unittest", "discover", "-s", "packages/sdk-py",

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -376,5 +377,64 @@ func TestFetcherCachesAreBounded(t *testing.T) {
 	}
 	if len(f.robots) > MaxRobotsCacheSize {
 		t.Fatalf("robots cache exceeded max size: %d > %d", len(f.robots), MaxRobotsCacheSize)
+	}
+}
+
+// #642: a blank allowlist entry must not become a blank host key, and a
+// zone-scoped IPv6 literal must still reach the blocked-IP guard.
+
+func TestNewFetcherSkipsBlankAllowlistEntries(t *testing.T) {
+	f := NewFetcher([]string{"example.gov.in", "", "   ", "second.example"})
+
+	for _, blank := range []string{"", " "} {
+		if _, ok := f.AllowedHosts[blank]; ok {
+			t.Fatalf("blank allowlist entry %q became a key in AllowedHosts: %v", blank, f.AllowedHosts)
+		}
+	}
+	if !f.AllowedHosts["example.gov.in"] || !f.AllowedHosts["second.example"] {
+		t.Fatalf("real allowlist entries were lost: %v", f.AllowedHosts)
+	}
+}
+
+func TestValidateURLRejectsEmptyHostname(t *testing.T) {
+	f := NewFetcher([]string{"example.gov.in"})
+	// Put the blank key back by hand: NewFetcher no longer creates it, so without
+	// this the test would pass on the allowlist fix alone and would not notice the
+	// explicit empty-hostname guard being deleted.
+	f.AllowedHosts[""] = true
+
+	u, err := url.Parse("https:///path")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if u.Hostname() != "" {
+		t.Fatalf("expected an empty hostname, got %q", u.Hostname())
+	}
+	if err := f.validateURL(u); err == nil {
+		t.Fatal("validateURL accepted a URL with no hostname because the allowlist held a blank entry")
+	}
+}
+
+func TestValidateURLRejectsZoneScopedIPv6Literal(t *testing.T) {
+	f := NewFetcher([]string{"fe80::1%eth0"})
+
+	u, err := url.Parse("https://[fe80::1%25eth0]/")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := f.validateURL(u); err == nil {
+		t.Fatal("validateURL accepted a zone-scoped link-local IPv6 literal")
+	}
+}
+
+func TestValidateURLAcceptsAllowlistedHost(t *testing.T) {
+	f := NewFetcher([]string{"Example.GOV.in"})
+
+	u, err := url.Parse("https://example.gov.in:443/page")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := f.validateURL(u); err != nil {
+		t.Fatalf("allowlisted host rejected: %v", err)
 	}
 }

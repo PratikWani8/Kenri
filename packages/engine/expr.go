@@ -175,9 +175,18 @@ func (p *parser) next() token {
 	return t
 }
 
-func (p *parser) parseOr(depth int) (*exprNode, error) {
+// checkDepth must run before a production consumes a token, so a long chain
+// such as "not not not ..." stops at the limit instead of growing the stack.
+func checkDepth(depth int) error {
 	if depth > maxExprDepth {
-		return nil, fmt.Errorf("expression exceeds max depth %d", maxExprDepth)
+		return fmt.Errorf("expression exceeds max depth %d", maxExprDepth)
+	}
+	return nil
+}
+
+func (p *parser) parseOr(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
 	}
 	left, err := p.parseAnd(depth + 1)
 	if err != nil {
@@ -195,6 +204,9 @@ func (p *parser) parseOr(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parseAnd(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
+	}
 	left, err := p.parseNot(depth + 1)
 	if err != nil {
 		return nil, err
@@ -211,6 +223,9 @@ func (p *parser) parseAnd(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parseNot(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
+	}
 	if p.peek().kind == tokOp && p.peek().val == "not" {
 		p.next()
 		operand, err := p.parseNot(depth + 1)
@@ -223,6 +238,9 @@ func (p *parser) parseNot(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parseCmp(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
+	}
 	left, err := p.parseAdd(depth + 1)
 	if err != nil {
 		return nil, err
@@ -242,6 +260,9 @@ func (p *parser) parseCmp(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parseAdd(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
+	}
 	left, err := p.parseMul(depth + 1)
 	if err != nil {
 		return nil, err
@@ -258,6 +279,9 @@ func (p *parser) parseAdd(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parseMul(depth int) (*exprNode, error) {
+	if err := checkDepth(depth); err != nil {
+		return nil, err
+	}
 	left, err := p.parseUnary(depth + 1)
 	if err != nil {
 		return nil, err
@@ -276,8 +300,8 @@ func (p *parser) parseMul(depth int) (*exprNode, error) {
 // parseUnary handles prefix minus (and plus) so -5, -income_offset and
 // -(a - b) work anywhere a primary does, binding tighter than * and /.
 func (p *parser) parseUnary(depth int) (*exprNode, error) {
-	if depth > maxExprDepth {
-		return nil, fmt.Errorf("expression exceeds max depth %d", maxExprDepth)
+	if err := checkDepth(depth); err != nil {
+		return nil, err
 	}
 	if p.peek().kind == tokOp && (p.peek().val == "-" || p.peek().val == "+") {
 		op := p.next().val
@@ -294,8 +318,8 @@ func (p *parser) parseUnary(depth int) (*exprNode, error) {
 }
 
 func (p *parser) parsePrimary(depth int) (*exprNode, error) {
-	if depth > maxExprDepth {
-		return nil, fmt.Errorf("expression exceeds max depth %d", maxExprDepth)
+	if err := checkDepth(depth); err != nil {
+		return nil, err
 	}
 	t := p.next()
 	switch t.kind {

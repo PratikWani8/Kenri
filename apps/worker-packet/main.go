@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -331,6 +332,60 @@ func (idx *TemplateIndex) Lookup(rel string) (FormTemplate, error) {
 	return tpl, nil
 }
 
+func isSafeVersionSegment(version string) bool {
+	if strings.TrimSpace(version) == "" || version != strings.TrimSpace(version) {
+		return false
+	}
+	if strings.ContainsRune(version, '\x00') || strings.ContainsAny(version, `/\`) {
+		return false
+	}
+	if version == "." || version == ".." || strings.Contains(version, "..") {
+		return false
+	}
+	return true
+}
+
+func templateLookupCandidates(rel, version string) ([]string, error) {
+	cleaned := filepath.ToSlash(filepath.Clean(rel))
+	if version == "" {
+		return []string{cleaned}, nil
+	}
+	if !isSafeVersionSegment(version) {
+		return nil, errInvalidTemplatePath
+	}
+	if strings.HasSuffix(cleaned, ".json") {
+		stem := strings.TrimSuffix(cleaned, ".json")
+		base := filepath.Base(stem)
+		if !strings.Contains(base, "@") && base != version {
+			return []string{
+				stem + "@" + version + ".json",
+				stem + "/" + version + ".json",
+				cleaned,
+			}, nil
+		}
+	}
+	return []string{cleaned}, nil
+}
+
+// LookupVersioned resolves `<scheme>@<version>.json` then `<scheme>/<version>.json`
+// before falling back to `<scheme>.json`, preserving symlink-jail and validation errors.
+func (idx *TemplateIndex) LookupVersioned(rel, version string) (FormTemplate, string, error) {
+	candidates, err := templateLookupCandidates(rel, version)
+	if err != nil {
+		return FormTemplate{}, "", err
+	}
+	for _, candidate := range candidates {
+		tpl, lookupErr := idx.Lookup(candidate)
+		if lookupErr == nil {
+			return tpl, candidate, nil
+		}
+		if !errors.Is(lookupErr, errTemplateNotFound) {
+			return FormTemplate{}, "", lookupErr
+		}
+	}
+	return FormTemplate{}, "", errTemplateNotFound
+}
+
 func readTemplateFile(safePath string) (FormTemplate, error) {
 	f, err := os.Open(safePath)
 	if err != nil {
@@ -361,8 +416,14 @@ func readTemplateFile(safePath string) (FormTemplate, error) {
 	}
 
 	var tpl FormTemplate
-	if err := json.Unmarshal(raw, &tpl); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(&tpl); err != nil {
 		return FormTemplate{}, fmt.Errorf("invalid template json: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return FormTemplate{}, errors.New("invalid template json: unexpected data after object")
 	}
 	if tpl.Fields == nil {
 		return FormTemplate{}, errors.New("template missing fields")
@@ -452,7 +513,7 @@ func RenderWithIndex(idx *TemplateIndex, req RenderRequest) (RenderResponse, err
 		return RenderResponse{}, errors.New("data field is required")
 	}
 
-	tpl, err := idx.Lookup(req.Template)
+	tpl, matchedTemplate, err := idx.LookupVersioned(req.Template, req.Version)
 	if err != nil {
 		return RenderResponse{}, err
 	}
@@ -478,7 +539,7 @@ func RenderWithIndex(idx *TemplateIndex, req RenderRequest) (RenderResponse, err
 	return RenderResponse{
 		SchemeID: tpl.SchemeID,
 		Version:  tpl.Version,
-		Template: filepath.ToSlash(filepath.Clean(req.Template)),
+		Template: filepath.ToSlash(filepath.Clean(matchedTemplate)),
 		Fields:   rendered,
 	}, nil
 }
