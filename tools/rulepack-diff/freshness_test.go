@@ -473,3 +473,103 @@ func TestFreshnessSharesFetchAcrossVersions(t *testing.T) {
 		t.Fatalf("code=%d calls=%d %s %s", code, f.calls, out.String(), stderr.String())
 	}
 }
+
+func TestFreshnessDiscoveryFailureJSON(t *testing.T) {
+	t.Run("missing_root_emits_json_report", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "does-not-exist")
+		var stdout, stderr bytes.Buffer
+		code := runFreshness([]string{"--json", missing}, &stdout, &stderr)
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		var report freshnessReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("expected valid JSON on stdout, got error %v (stdout=%q)", err, stdout.String())
+		}
+		if report.Errors != 1 || len(report.Findings) != 1 || !strings.Contains(report.Findings[0].LoadError, "find rulepacks") {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+	})
+
+	t.Run("empty_dir_emits_json_report", func(t *testing.T) {
+		empty := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		code := runFreshness([]string{"--json", empty}, &stdout, &stderr)
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		var report freshnessReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("expected valid JSON on stdout, got error %v (stdout=%q)", err, stdout.String())
+		}
+		if report.Errors != 1 || len(report.Findings) != 1 || report.Findings[0].LoadError != "no rulepacks found" {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+	})
+
+	t.Run("non_json_missing_root_keeps_stdout_empty", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "does-not-exist")
+		var stdout, stderr bytes.Buffer
+		code := runFreshness([]string{missing}, &stdout, &stderr)
+		if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "find rulepacks") {
+			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	})
+}
+
+func TestFreshnessEmptyAndWhitespaceSourceURL(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+	}{
+		{name: "empty_url", url: `""`},
+		{name: "whitespace_url", url: `"     "`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			data := `
+schema_version: 1
+id: test.emptyurl
+version: 0.1.0
+status: draft
+review_due: 2027-01-01
+sources:
+  - id: blank
+    title: "Blank source"
+    url: ` + tc.url + `
+    retrieved: 2026-12-01
+`
+			if err := os.WriteFile(filepath.Join(dir, "0.1.0.yaml"), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := checkFreshnessWithOptions(
+				context.Background(),
+				dir,
+				time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC),
+				testDigestFetcher{},
+				freshnessOptions{jsonOut: true},
+				&stdout,
+				&stderr,
+			)
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1", code)
+			}
+			var report freshnessReport
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+				t.Fatalf("invalid JSON: %v (stdout=%q)", err, stdout.String())
+			}
+			if report.Errors != 1 || len(report.Findings) != 1 || len(report.Findings[0].SourceErrors) != 1 {
+				t.Fatalf("unexpected report: %+v", report)
+			}
+			if !strings.Contains(report.Findings[0].SourceErrors[0], "source URL is required") {
+				t.Fatalf("expected 'source URL is required', got %q", report.Findings[0].SourceErrors[0])
+			}
+			if strings.Contains(stderr.String(), "source check failed: ") {
+				t.Fatalf("unexpected ambiguous error in stderr: %q", stderr.String())
+			}
+		})
+	}
+}
