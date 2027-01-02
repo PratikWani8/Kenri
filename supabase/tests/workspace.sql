@@ -1286,4 +1286,71 @@ begin
   raise exception 'Anonymous user can read the role totals';
 exception when insufficient_privilege then null;
 end $$;
+
+-- Issue #647: HTTPS source check constraint on workspace_live_programs and
+-- explicit JSON object / required-field validation in workspace_bulk_submit.
+reset role;
+do $$
+declare
+  bad_src text;
+  live_id uuid;
+begin
+  select id into live_id from public.workspace_live_programs limit 1;
+  if live_id is null then
+    raise exception 'Expected at least one live program for HTTPS constraint test';
+  end if;
+
+  foreach bad_src in array array['http://example.gov/insecure', '', 'not-a-url', 'https://localhost/internal']
+  loop
+    begin
+      update public.workspace_live_programs set source = bad_src where id = live_id;
+      raise sqlstate 'P0004' using message = 'workspace_live_programs accepted invalid source: ' || bad_src;
+    exception when check_violation then null;
+    end;
+  end loop;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  bad_payload jsonb;
+  created_cnt integer;
+begin
+  -- SQL NULL payload must be rejected.
+  begin
+    perform public.workspace_bulk_submit(null::jsonb, false);
+    raise sqlstate 'P0004' using message = 'workspace_bulk_submit accepted SQL NULL';
+  exception when raise_exception then null;
+  end;
+
+  -- Non-array / non-object / missing / empty / whitespace / wrong-type payloads must be rejected.
+  foreach bad_payload in array array[
+    'null'::jsonb,
+    '{}'::jsonb,
+    '"str"'::jsonb,
+    '[null]'::jsonb,
+    '["str"]'::jsonb,
+    '[[]]'::jsonb,
+    '[{"title":"Only Title"}]'::jsonb,
+    '[{"title":"   ","region":"Global","category":"Housing","authority":"Agency","description":"Valid description text.","source":"https://example.gov/ws","evidence":"Valid evidence text."}]'::jsonb,
+    '[{"title":123,"region":"Global","category":"Housing","authority":"Agency","description":"Valid description text.","source":"https://example.gov/num","evidence":"Valid evidence text."}]'::jsonb
+  ]
+  loop
+    begin
+      perform public.workspace_bulk_submit(bad_payload, false);
+      raise sqlstate 'P0004' using message = 'workspace_bulk_submit accepted invalid payload: ' || bad_payload::text;
+    exception when raise_exception then null;
+    end;
+  end loop;
+
+  -- Valid payload succeeds.
+  created_cnt := public.workspace_bulk_submit(
+    '[{"title":"Issue 647 Bulk Valid","region":"Global","category":"Housing","authority":"Agency","description":"Valid description text for bulk test.","source":"https://example.gov/issue-647-valid","evidence":"Valid official source evidence text."}]'::jsonb,
+    false
+  );
+  if created_cnt <> 1 then
+    raise exception 'Expected 1 created bulk proposal, got %', created_cnt;
+  end if;
+end $$;
 rollback;
