@@ -166,12 +166,46 @@ func checkFreshnessWithOptions(
 ) int {
 	files, err := rpfile.FindRulepacks(root)
 	if err != nil {
-		fmt.Fprintf(stderr, "find rulepacks: %v\n", err)
+		msg := fmt.Sprintf("find rulepacks: %v", err)
+		fmt.Fprintln(stderr, msg)
+		if opts.jsonOut {
+			report := freshnessReport{
+				Errors: 1,
+				Findings: []freshnessFinding{{
+					Path:         root,
+					LoadError:    msg,
+					SourceAlerts: []monitor.SourceAlert{},
+					SourceErrors: []string{},
+				}},
+			}
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if encErr := enc.Encode(report); encErr != nil {
+				fmt.Fprintf(stderr, "encode report: %v\n", encErr)
+			}
+		}
 		return 1
 	}
 
 	if len(files) == 0 {
-		fmt.Fprintln(stderr, "no rulepacks found")
+		msg := "no rulepacks found"
+		fmt.Fprintln(stderr, msg)
+		if opts.jsonOut {
+			report := freshnessReport{
+				Errors: 1,
+				Findings: []freshnessFinding{{
+					Path:         root,
+					LoadError:    msg,
+					SourceAlerts: []monitor.SourceAlert{},
+					SourceErrors: []string{},
+				}},
+			}
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if encErr := enc.Encode(report); encErr != nil {
+				fmt.Fprintf(stderr, "encode report: %v\n", encErr)
+			}
+		}
 		return 1
 	}
 
@@ -283,7 +317,21 @@ func checkFreshnessWithOptions(
 		// Offline checks never make HTTP requests.
 		if fetcher != nil {
 			for _, source := range doc.Sources {
-				obs := observations[strings.TrimSpace(source.URL)]
+				rawURL := strings.TrimSpace(source.URL)
+				if rawURL == "" {
+					err := fmt.Errorf("source URL is required")
+					fmt.Fprintf(
+						stderr,
+						"SOURCE ERROR [%s/%s]: %v\n",
+						label,
+						source.ID,
+						err,
+					)
+					finding.SourceErrors = append(finding.SourceErrors, fmt.Sprintf("%s (%s): %v", source.ID, source.URL, err))
+					report.Errors++
+					continue
+				}
+				obs := observations[rawURL]
 				alert, err := monitor.CheckSourceDiff(ctx, observedDigest{obs}, source.URL, source.SnapshotSHA256)
 				alert.RedirectInfo = obs.RedirectInfo
 
