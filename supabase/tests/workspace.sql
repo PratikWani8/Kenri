@@ -1311,7 +1311,7 @@ begin
 end $$;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claim.sub','20000000-0000-4000-8000-000000000002',true);
 do $$
 declare
   bad_payload jsonb;
@@ -1321,7 +1321,8 @@ begin
   begin
     perform public.workspace_bulk_submit(null::jsonb, false);
     raise sqlstate 'P0004' using message = 'workspace_bulk_submit accepted SQL NULL';
-  exception when raise_exception then null;
+  exception when raise_exception then
+    if sqlerrm like '%Join the workspace first%' then raise; end if;
   end;
 
   -- Non-array / non-object / missing / empty / whitespace / wrong-type payloads must be rejected.
@@ -1340,7 +1341,8 @@ begin
     begin
       perform public.workspace_bulk_submit(bad_payload, false);
       raise sqlstate 'P0004' using message = 'workspace_bulk_submit accepted invalid payload: ' || bad_payload::text;
-    exception when raise_exception then null;
+    exception when raise_exception then
+      if sqlerrm like '%Join the workspace first%' then raise; end if;
     end;
   end loop;
 
